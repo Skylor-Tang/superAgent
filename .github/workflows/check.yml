@@ -1,0 +1,28 @@
+name: check
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.18'
+          cache: npm
+
+      - run: npm ci
+
+      - name: tests
+        run: node --test tests/*.spec.ts
+
+      - name: typecheck
+        run: npx tsc --noEmit
+
+      - name: web build
+        run: npm run web:build

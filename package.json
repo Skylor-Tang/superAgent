@@ -13,7 +13,8 @@
     "test": "node --test tests/*.spec.ts",
     "web:build": "vite build --config src/web/vite.config.ts",
     "web:dev": "vite --config src/web/vite.config.ts",
-    "check": "node --test tests/*.spec.ts && npm run web:build"
+    "typecheck": "tsc --noEmit",
+    "check": "node --test tests/*.spec.ts && npm run typecheck && npm run web:build"
   },
   "dependencies": {},
   "devDependencies": {
