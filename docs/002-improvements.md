@@ -1,0 +1,270 @@
+# 002 改进清单
+
+本文件记录本仓库相对于两个参照物还差什么、先补什么。判断依据只有三条：
+
+1. **原型** `deepseek-ai/dsh-superagent-prototype`（docs/000–008）写了但本仓库没落地的规则；
+2. 本仓库自己声明了、却没生效的配置（声明与行为不一致）；
+3. 让本仓库从「能观察」变成「能干活」所必需的最小改动。
+
+只列有证据的项。每条给出：现状 → 证据（文件:行号）→ 动作 → 验收。
+标注 `[已验证]` 的项都已用 `grep` / 跑测试 / 读代码确认过。
+
+---
+
+## 0. 结论摘要
+
+| 级别 | 项 | 一句话 |
+|---|---|---|
+| **P0** | `git init` | 当前不是 git 仓库，没有版本历史，改坏了无法回滚 |
+| **P0** | CI 三连 | `npm test` / `tsc --noEmit` / `web:build` 没有自动化闸门 |
+| **P1** | `workerCommand` 后端 | 内建 worker 是桩，不改仓库；插槽留好了但没人用 |
+| **P1** | 真 Source | 只有 forum + hook，没有 GitHub/Feishu |
+| **P1** | CLI | 只有 HTTP API，运维得手搓 curl |
+| **P2** | 4 个声明未生效的限额 | `acknowledgementWords` / `noteWords` / `textPage` / `routeItems` 是死配置 |
+| **P2** | 「人的消息多用 1 个槽位」 | 原型与 Python 版都有，本仓库该分支不可达 |
+| **P2** | 迁移框架 | 只有 `PRAGMA table_info` 补列，跨版本升级没有路径 |
+| **P3** | 提示词外置 | 提示词是代码常量，没有 `prompts/` 目录与版本 |
+| **P3** | UI 多语言 | `FieldSpec` 有 `Localized {zh,en}`，界面只有中文 |
+| **P3** | 面板搜索/验收链路 | 有 `/api/search`，但没有关键词命中高亮与历史对比 |
+
+---
+
+## 1. P0 · 工程基线
+
+### 1.1 `git init` `[已验证]`
+
+**现状** 不是 git 仓库，`git log` 返回 128。57 个源文件、9,243 行代码没有一处版本历史。
+
+**证据**
+
+```
+$ cd /Users/tangmeijian/repo/superAgent && git log --oneline
+fatal: not a git repository (or any of the parent directories): .git
+```
+
+`.gitignore` 已经写好了（`node_modules/ dist/ .superagent/ *.log`），说明作者本来就打算纳入版本管理，只是没执行。
+
+**动作**
+
+```bash
+cd /Users/tangmeijian/repo/superAgent
+git init
+git add -A && git commit -m "chore: initial import of the reproduction, 21 tests green"
+git tag v0.1.0-repro
+```
+
+**验收** 在有 21 个测试全绿的状态下打第一个 tag；之后每个 P1/P2 项一个 commit。
+
+> 这一项必须排第一。后面所有改动都依赖「能回滚」这个前提，否则补规则时没人敢动 `core/`。
+
+### 1.2 CI 三连 `[已验证]`
+
+**现状** `package.json` 已有 `check: node --test tests/*.spec.ts && npm run web:build`，但只在本地手动跑。
+
+**证据** `package.json:17`。另 `tsc --noEmit` 没有纳入 `check`。
+
+**动作** 加 `.github/workflows/check.yml`：Node 22 + `npm ci` + `npm run check` + `npx tsc --noEmit`。
+
+**验收** 推一个故意失败的 commit，CI 变红；恢复后变绿。
+
+---
+
+## 2. P1 · 从「能观察」到「能干活」
+
+### 2.1 接一个真实的 `workerCommand` 后端 `[已验证]`
+
+**现状** 内建 worker 只做三件事：读输入 → 写 `RESULT.md` → 报 `ready`。它**不改仓库**，报告里也直说这一点。这是有意的诚实桩，但也意味着当前系统不能产生任何真实产出。
+
+**证据** `src/app/executor.ts:152-157`（`workerCommand` 为空时直接返回 `{code:0, stdout:''}`），`src/app/executor.ts:202`（`demoSummary` 自述"内建 worker 不修改仓库"）。
+
+插槽本身是完备的：`src/app/executor.ts:153-154` 已透传三个环境变量 —
+
+```
+DSH_SUPERAGENT_TICKET   工单 id
+DSH_SUPERAGENT_DIR      该工单的工作目录
+INPUT                   最近一条输入文本
+```
+
+stdout 成为报告摘要，非零退出码记 `failed` 报告（`executor.ts:158-161`）。
+
+**动作** 二选一，推荐 A：
+
+- **A（借 Python 版）** 把 `super-agent/superagent/agents/worker.py` 的 ReAct 循环（321 行）包成 `bin/worker-agent`，实现 `workerCommand` 协议。它已具备：模型调用 → 工具分发（shell/read_file/write_file/list_dir）→ 超过 5 秒转后台任务 → `job_output` 唤醒下一轮 → 通过 `report/ask` 对外说话。
+- **B（零成本）** `workerCommand` 指向任意 agent CLI（如 `pi -p "$INPUT"`），先把闭环走通，再谈质量。
+
+**注意** 域层一行都不用改——这正是「执行器在领域之外」的意思。
+
+**验收** 在面板发一条「把 README 里的错别字 X 改成 Y」，工单结束时文件真的被改了，且 `ready` 报告里的摘要是模型写的而不是 `demoSummary`。
+
+### 2.2 接一个真实 Source
+
+**现状** 只有两种 `SourceKind`：`forum`（产品内建对话区）、`hook`（通用 webhook）。
+
+**证据** `src/app/runtime.ts:65-66` 只 `register` 了这两个。
+
+**动作** 按 `SourceKind` 契约（`src/app/sources/kind.ts`）实现 `github`：
+`validate` → `scopes`（新 Issue / 新 PR / 评论 / 默认分支 CI，对应 docs/002 的四行准入表）→ `scope` → `post`（发评论）→ 轮询或 webhook 入。
+
+**验收** 发一条 Issue 触发工单，工单结束在 Issue 里留下评论；面板「来源」页能显示读取位置与丢弃计数。
+
+### 2.3 CLI
+
+**现状** 只有 10 个 HTTP 端点（`src/app/http.ts:164-173`），没有命令行入口。
+
+**证据** `/api/state | health | overview | sources | threads | decisions | tickets | settings | settings/history | search`
+
+**动作** 加 `bin/sa`，薄封装上述端点：`sa status` / `sa say --sender alice --mention "..."` / `sa stop <ticket>` / `sa retry <ticket>` / `sa answer <ticket> "..."`。
+可直接借 `super-agent/superagent/cli.py`（155 行）的命令划分。
+
+**验收** 不打开面板也能走完「发消息 → 看决定 → 停工单 → 回答 → 完成」。
+
+---
+
+## 3. P2 · 与原型对齐的规则缺口
+
+### 3.1 四个声明未生效的限额 `[已验证]`
+
+**现状** `src/app/limits.ts` 定义了 11 个限额，其中 4 个**除定义处外没有任何引用**：
+
+| 常量 | 值 | 原型对应规则 | 引用点 |
+|---|---|---|---|
+| `acknowledgementWords` | 100 | 对人的确认消息 ≤100 词（docs/002） | **无** |
+| `noteWords` | 100 | 备注 ≤100 词 | **无** |
+| `textPage` | 4000 | 资源文本分页 4000 字符（docs/007） | **无** |
+| `routeItems` | 20 | `orchestrator_route` 接受 1–20 条决定（docs/007） | **无** |
+
+**证据**
+
+```bash
+grep -rn "acknowledgementWords\|noteWords\|textPage\|routeItems" src/ | grep -v limits.ts
+# 空
+grep -rn "chatMessage" src/ | grep -v limits.ts
+# src/app/http.ts:106,144   ← 唯一真正生效的
+```
+
+**动作** 逐个落地：`acknowledgementWords` / `noteWords` 在 `core/replies.ts` 与 `policy.ts` 的校验里截断；`textPage` 在 `views.ts` 的资源读取里分页；`routeItems` 在 `src/app/router.ts` 里拒绝超量。
+
+**验收** 加 4 个测试：超 100 词的 ack 被截断、超 4000 字符的读取返回 `chars` 字段、21 条 route 被拒。
+
+> 这是「声明与行为不一致」，比缺功能更危险：读者会以为规则已经生效。
+
+### 3.2 「人的消息可多用 1 个槽位」未实现 `[已验证]`
+
+**现状** 原型与 Python 版都为人的消息留了一个额外槽位（`WorkerSlots.try_acquire(priority=True)`），保证「槽位满时人的追问仍能推进」。本仓库没有。
+
+**证据**
+
+```ts
+// src/app/executor.ts:100
+if (this.turns.size >= settings.executor.maxWorkers && !this.turns.has(ticket.id)) throw new Later(5_000, 'No worker slot')
+// src/app/executor.ts:126
+if (this.turns.size > settings.executor.maxWorkers) throw new Later(2_000, 'No worker slot')
+```
+
+第 100 行在 `>=` 处已挡住，`turns.size` 永远不可能 `> maxWorkers`，**第 126 行是死代码**——人的消息并没有拿到额外槽位，只是投递路径上多了一次永远不成立的判断。
+
+**动作** 引入显式 `extra` 槽位（照 `super-agent/superagent/executor.py:15-38` 的 `WorkerSlots` 实现）：`deliver` 路径允许在 `size === maxWorkers` 时占用唯一一个 `extra`，`launch` 路径不允许。
+
+**验收** 测试：3 个工单占满 3 槽时，第 4 张工单的人的消息仍能投递并推进一轮；自动事件则继续等待。
+
+### 3.3 迁移框架
+
+**现状** 只有一次性补列，没有版本化升级路径。
+
+**证据** `src/app/store.ts:113` — `PRAGMA table_info(forum_message)` 后按列名补列。
+
+**动作** 建 `src/app/migration.ts`：`meta` 表存 `schema` 版本号，按 `1→2→3` 顺序执行不可逆的迁移函数，启动时先跑迁移再 `passes.start()`。参考原型 `src/app/migration.ts`（616 行）的分段方式，但不必照抄长度。
+
+**验收** 用 v1 的 SQLite 文件启动 v2 代码，数据完整保留，且 `meta.schema` 被更新。
+
+### 3.4 与原型的三处结构性差异（可接受，但要写进文档）
+
+这三处不是缺陷，是本仓库与原型的不同选择，**建议补进 `docs/001-reproduction.md` 的「简化与理由」表**，避免后来者误以为是 bug：
+
+1. 原型 `Trigger.threads: ThreadRef[]`（一条事件可属多个线程，主线程负责评估）；本仓库是单线程模型。
+2. 原型 `followupOwners()` 是 `model.ts` 里的纯函数；本仓库同名同位置（`src/core/model.ts`）——**这一处是对齐的**，值得保留。
+3. 原型有 `Assignments` 的 `turnEnded` 与 `noWait` 守卫（主 Session 的 shell 命令不许 `sleep`）；本仓库无主 Session 概念，自然也不需要。
+
+---
+
+## 4. P3 · 提示词与界面
+
+### 4.1 提示词外置与版本化
+
+**现状** 提示词是代码常量：`ADMISSION_INSTRUCTION`（定义于 `src/app/assessor.ts:135`）、规则 `instruction`（`src/app/policy.ts:36-56`）、理由模板（`src/core/reasons.ts`）。没有 `prompts/` 目录。
+
+**代价** 改一句提示词要发版；团队无法覆盖；原型「Prompt 版本 + 团队 section」的能力完全缺失。
+
+**动作** 建 `prompts/{admission,rules,replies}.md`，启动时读入 `runtime`，缺失则回退到内置默认；改动走 `settings_version` 表（已存在，`store.ts:105`）记录修订。
+
+**验收** 改 `prompts/admission.md` 不改代码，研判行为随之变化，且「设置 → 历史」能看到这次改动。
+
+### 4.2 UI 多语言
+
+**现状** `FieldSpec.label` 与 `SourceKind.title` 已经是 `Localized {zh, en}`（`src/app/sources/kind.ts:5`），但 `src/web/` 的页面文案是中文常量。
+
+**动作** 把 `ui.tsx` 与各页面的中文抽到 `src/web/locales/{zh,en}.ts`，加一个 `useLocale()`。**只做这两件事**，不要引第三方 i18n 库。
+
+**验收** 英文模式下六个页面无中文残留（`docs/` 与领域术语对照表除外）。
+
+### 4.3 验收链路可视化
+
+**现状** 工单 `ready` 时 `onResult` 会在 forum 里开一个验收话题并绑定（`src/app/executor.ts:175-177`），面板能看到，但没有「从触发到工单到结果」的一条时间线。
+
+**动作** 工单详情抽屉里加一条纵向时间线：Trigger → Eval/Decision（含 reason 与命中规则）→ Assignment（含每轮起止）→ Input → Report → 结束原因。数据全在 `store` 里，只是没渲染。
+
+**验收** 任意一张已结束的工单，能在抽屉里复述它的完整来龙去脉，不用跳页。
+
+---
+
+## 5. 不建议做的事
+
+保持「复现」这个定位，以下是有意不做的，写在这里防止后续被当成 TODO：
+
+| 不做 | 原因 |
+|---|---|
+| 子 agent / 后台作业 30 分钟窗口 | 依赖宿主；本仓库的合同步完成，语义等价于「无后台」 |
+| 多 Session 并发隔离与工具沙箱 | 需要真实宿主；`workerCommand` 插槽已经给了外部进程的隔离边界 |
+| 云端 Loop + 端侧 daemon（BYOM） | 与「单进程可观察」的目标冲突 |
+| 事件溯源 / CQRS 重构 | 当前 `atomic()` + JSON 记录足够，重构只会让复现变难读 |
+| 把面板做成暗色模式 | DESIGN.md 已明确拒绝：这是白天用来巡视的台面 |
+
+---
+
+## 6. 建议的实施顺序
+
+```
+1. git init + tag                          ← 半天，解锁后续一切
+2. CI 三连                                  ← 半天
+3. 4 个死限额落地 + 4 个测试                  ← 1 天，纯加约束，风险最低
+4. extra 槽位 + 测试                         ← 1 天，动 executor，需 3 的测试网
+5. workerCommand 后端（借 Python 的 worker.py）← 3–5 天，第一次产生真实产出
+6. 真 Source（GitHub）                       ← 3 天，第一次接真实世界
+7. 迁移框架                                  ← 1 天，等 schema 真的要改时再做
+8. 提示词外置 → CLI → 面板时间线 → i18n      ← 按需
+```
+
+第 3、4 项做完，本仓库与原型在**授权语义**上就没有已知偏差了；第 5 项做完，它才第一次不只是「能观察」。
+
+---
+
+## 7. 复现本文件的核对命令
+
+```bash
+cd /Users/tangmeijian/repo/superAgent
+
+# 基线：21 个测试
+npm test
+
+# 类型与构建
+npx tsc --noEmit && npm run web:build
+
+# 死配置（应输出空）
+grep -rn "acknowledgementWords\|noteWords\|textPage\|routeItems" src/ | grep -v limits.ts
+
+# 不可达分支（应只在 100 行出现 >=）
+grep -n "maxWorkers" src/app/executor.ts
+
+# 领域层与原型同名（应输出 10 个文件、零差异）
+diff <(ls /path/to/dsh-proto/src/core) <(ls src/core)
+```

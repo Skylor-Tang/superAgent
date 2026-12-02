@@ -1,0 +1,109 @@
+# superagent — 复现 dsh-superagent 的核心思想
+
+对一个「主动型编码智能体」的框架复现：**把最少的人注意力，换最多的价值。**
+
+原仓库 [deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype) 是 DeepSeek Harness 的插件，
+依赖一个闭源宿主。这里把它的**领域规则**完整复现成一个可以真正跑起来、点得动、读得懂的单进程系统：
+零运行时依赖（Node 原生 `node:sqlite` + 原生 HTTP）、21 个领域测试、一个六页的控制台。
+
+![总览](docs/shots/overview.png)
+
+## 运行
+
+```bash
+npm install                        # 只需要开发期依赖：TypeScript / Vite / React
+npm run web:build                  # 构建面板
+sh scripts/dev.sh 8888             # http://127.0.0.1:8888（默认 8888，避开常见的 8787 占用）
+node scripts/demo-seed.mjs 8888    # 可选：造一份能看懂整条闭环的演示数据
+```
+
+`sh scripts/dev.sh [port] [stateDir]` 会在需要时先构建面板；`npm start` 等价于端口 8787、状态目录
+`./.superagent`。演示脚本只调用面板用的那套 HTTP API，所以它走的就是真实路径。
+
+不配置任何模型也能跑：研判默认使用**本地启发式判定**（面板上会明确写 `heuristic`）。
+要接真模型，设置一组环境变量即可，判定与准入规则的转换逻辑不变：
+
+```bash
+DEEPSEEK_API_KEY=...            # 或 SUPERAGENT_LLM_API_KEY + SUPERAGENT_LLM_BASE_URL + SUPERAGENT_LLM_MODEL
+npm start
+```
+
+状态目录默认 `./.superagent`（`SUPERAGENT_STATE_DIR` 可改），里面一个 SQLite 文件与每个工单一个工作目录。
+
+## 三十秒看懂这条闭环
+
+1. 打开面板 → **来源** → 在「综合讨论」里发一条：`@superagent 请修复页脚「隐私政策」链接的错别字`
+2. **研判** 页出现一条决定：接单，强度「明确」，命中规则 `copy`
+3. **执行** 页出现一张工单：先排队、再运行、然后进入「等待验收」（它的结果在「验收」房间里开了一个话题）
+4. 点工单 → 看授权（Mandate：受理方式、强度、范围、规则、策略版本）→ 点「验收通过」
+5. 工单以「已合并」结束；中途任何一条人在同一房间的追问，都会回到这张工单的 worker，而不是新开一张
+
+默认接受模式是 `observe`：**推断类候选会被完整研判，但只记录「本该接单」，不开工**。要看真正的自动化，
+把 **设置 → 评估 → 接受模式** 切到 `auto`，然后在「设计评审」里发一条不点名的消息。
+
+## 六个页面回答三个问题
+
+| 页面 | 回答 | 截图 |
+| --- | --- | --- |
+| 总览 | 现在有没有事需要我？系统是否健康、正在做什么？ | [overview](docs/shots/overview.png) |
+| 来源 | 每条事件从哪来、被谁读到、回复写回哪里 | [source](docs/shots/source.png) |
+| 触发 | 一个线程里的事件、去向与订阅 | [trigger](docs/shots/trigger.png) |
+| 研判 | 每一次决定的理由、强度与命中规则 | [eval](docs/shots/eval.png) |
+| 执行 | 工单的授权、阶段、投递与动作 | [execution](docs/shots/execution.png) |
+| 设置 | 规则、准入表、接受模式、执行环境与版本历史 | [settings](docs/shots/settings.png) |
+
+## 代码地图
+
+```text
+src/core/          领域层：不碰 I/O，不知道「房间」「PR」是什么
+  model.ts         Trigger / Thread / Evaluation / Decision / Mandate / Ticket / Assignment
+  part.ts          EnginePart：五个部件共享的读取与拒绝
+  intake.ts        事件入库、去重、线程关联、订阅扇出、排队研判
+  evals.ts         线程级研判：批处理、门禁取强度、超时重排、决定
+  tickets.ts       工单生命周期：创建、订阅、输入、恢复、重试、停止、结束
+  assignments.ts   派工与 worker 报告
+  replies.ts       渠道写入的四条规则
+  engine.ts        唯一事务入口 + 五个角色接口（Pick）
+  stage.ts         工单阶段表（自上而下，第一行匹配即成立）
+  reasons.ts       决定理由的代码与模板
+src/app/           适配层：Store / Effects / Outbox / Registry / Sources / Assessor / Executor / Runtime
+  store.ts         SQLite；JSON 记录 + 少量索引列（active / open）
+  effects.ts       持久化副作用队列（提交后执行、指数退避、Later 不记失败）
+  outbox.ts        回复回执的唯一写入者；同工单同会话保序
+  policy.ts        设置校验、策略版本、门禁、准入表、Mandate 复核、评估→决定的转换
+  assessment.ts    研判者：LLM + 本地启发式两条实现
+  executor.ts      worker：目录、准备命令、报告、review 线程
+  sources/         forum（产品内建对话）+ hook（Webhook），都是真正的 Source
+src/web/           React 控制台（六个页面、一套设计变量）
+tests/             21 个测试：领域规则 + 端到端闭环
+docs/              核心思想解读、复现对照、截图
+DESIGN.md          面板的设计变量与规则
+```
+
+## 验证
+
+```bash
+npm test        # 21 个测试
+npx tsc --noEmit
+npm run web:build
+```
+
+- `tests/core.spec.ts`：门禁与准入表、批处理、订阅归属、退回、停止、恢复、Mandate 复核、策略变更、超时、阶段表、幂等
+- `tests/pipeline.spec.ts`：真 SQLite 上跑完整闭环（房间发帖 → 决定 → 工单 → worker → 回复、暂停、恢复）
+
+## 这是复现，不是原项目
+
+- 宿主被替换成单进程 Node 应用；原项目的 Session / 插件 / 面板宿主在这里不存在，对应能力用等价物实现（见
+  [复现对照](docs/001-reproduction.md)）。
+- Source 从 GitHub / 飞书换成**论坛对话区 + Webhook**：不需要任何第三方账号就能跑通全链路，同时保留
+  「Source 是可插拔协议」这个要点。
+- 内建 worker 是**诚实的桩**：它写 `RESULT.md`、如实报告，但不改仓库。要接真实 agent，把命令填进
+  **设置 → 执行 → Worker 命令**，域层一行都不用改。
+- 原项目里由 DeepSeek Harness 提供的「主 Session」在这里是进程内的一段代码（研判者 + 路由者），
+  它同样没有实现权限，只有「判」与「路由」两种动作。
+
+## 文档
+
+- [核心思想解读](docs/000-core-ideas.md)：为什么这样切分领域、每条规则挡住什么、哪些概念被刻意拒绝
+- [复现对照](docs/001-reproduction.md)：原仓库模块 → 本仓库模块，简化与理由，以及怎么扩展
+- [设计说明](DESIGN.md)：面板的设计变量、组件规则与验收要点

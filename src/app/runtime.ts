@@ -1,0 +1,213 @@
+/**
+ * The Runtime: the composition root, and the only place the parts are wired together.
+ *
+ * It contains no domain rules. It opens the store, builds each part, attaches the narrow roles they need, and starts the
+ * clock. Startup also resumes what a crash interrupted: a running Assignment is reported interrupted so it restarts with a
+ * recovery note, rather than silently continuing as if nothing happened.
+ */
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { Engine } from '../core/engine.ts'
+import type { DomainEvent } from '../core/ports.ts'
+import type { Ticket } from '../core/model.ts'
+import { DEFAULTS, settingsPolicy, type Settings as AppSettings } from './policy.ts'
+import { Store } from './store.ts'
+import { HealthBoard } from './health.ts'
+import { Effects } from './effects.ts'
+import { SourceRegistry } from './registry.ts'
+import { Settings } from './settings.ts'
+import { Outbox } from './outbox.ts'
+import { LocalExecutor, ticketName } from './executor.ts'
+import { MasterAssessor, heuristicJudge, llmConfigFromEnv, llmJudge, type Judge } from './assessor.ts'
+import { Router } from './router.ts'
+import { Passes } from './passes.ts'
+import { forumSource, forumThreadId } from './sources/forum.ts'
+import { hookSource } from './sources/hook.ts'
+
+export interface RuntimeOptions {
+  stateDir: string
+  /** Seed a forum Source and an allowed sender on first start, so the panel has something true to show. */
+  seed?: boolean
+  /** Override the judge, which tests do to keep the pipeline deterministic. */
+  judge?: Judge
+  now?: () => string
+}
+
+export interface RuntimeEvent { type: DomainEvent['type']; at: string; data: unknown }
+
+export class Runtime {
+  readonly stateDir: string
+  readonly store: Store
+  readonly health = new HealthBoard()
+  readonly effects: Effects
+  readonly registry: SourceRegistry
+  readonly settings: Settings
+  readonly outbox: Outbox
+  readonly executor: LocalExecutor
+  readonly assessor: MasterAssessor
+  readonly router: Router
+  readonly passes: Passes
+  readonly engine: Engine
+  readonly judge: Judge
+  /** The last events the Engine emitted, for the panel's activity strip. Bounded, and lost on restart by design. */
+  readonly events: RuntimeEvent[] = []
+  private started = false
+
+  constructor(options: RuntimeOptions) {
+    this.stateDir = options.stateDir
+    mkdirSync(options.stateDir, { recursive: true })
+    this.store = new Store(join(options.stateDir, 'superagent.sqlite'))
+    this.health.claim('runtime', 'the pass scheduler', 'runtime')
+    this.effects = new Effects(this.store, this.health)
+
+    let settingsRef: Settings | undefined
+    this.registry = new SourceRegistry(this.store, this.health, () => settingsRef!.current())
+    this.registry.register(forumSource)
+    this.registry.register(hookSource)
+    this.settings = new Settings(this.store, this.registry, this.health)
+    settingsRef = this.settings
+
+    const env = llmConfigFromEnv()
+    this.judge = options.judge ?? (env ? llmJudge(env) : heuristicJudge)
+    this.outbox = new Outbox(this.store, this.registry, this.health, this.effects)
+    this.executor = new LocalExecutor({
+      store: this.store, effects: this.effects, engine: () => this.engine, settings: () => this.settings.current(),
+      health: this.health, ...options.now ? { now: options.now } : {},
+      onResult: (ticket, summary) => this.openReview(ticket, summary),
+    })
+
+    this.engine = new Engine({
+      repo: this.store,
+      policy: () => settingsPolicy(this.settings.current(), this.registry),
+      scope: this.registry,
+      assessor: { request: candidate => this.assessor.request(candidate), release: evalId => this.assessor.release(evalId) },
+      executor: this.executor,
+      outbox: this.outbox,
+      prepareTicket: (ticket, outcome) => this.prepare(ticket, outcome),
+      ...options.now ? { now: options.now } : {},
+      emit: event => this.onEvent(event),
+    })
+    this.assessor = new MasterAssessor({
+      effects: this.effects, engine: () => this.engine, settings: () => this.settings.current(), judge: () => this.judge,
+      health: this.health, ...options.now ? { now: options.now } : {},
+    })
+    this.router = new Router(this.engine, this.store)
+    this.passes = new Passes(this.engine, this.router, this.health)
+
+    this.registry.attach(this.engine)
+    this.settings.attach(this.engine)
+
+    if (options.seed ?? true) this.seed()
+  }
+
+  /** A Ticket's directory and short name, decided before its first Assignment. */
+  private prepare(ticket: Ticket, outcome: { name?: string }): Ticket {
+    const settings = this.settings.current()
+    const root = settings.executor.directory || join(this.stateDir, 'work')
+    const name = outcome.name?.trim() || ticketName(ticket.title, ticket.id)
+    const directory = join(root, name)
+    return {
+      ...ticket,
+      execution: {
+        name,
+        directory,
+        assignment: `${ticket.title}\n\n范围：${ticket.mandate.scope}`,
+      },
+    }
+  }
+
+  /**
+   * Give a result its own Thread in the Source's review room, and bind it to the Ticket, which is what a pull request is
+   * in the original: the Ticket stays open until that Thread is closed, and a later message there reaches its worker.
+   */
+  private async openReview(ticket: Ticket, summary: string): Promise<void> {
+    if (ticket.ended) return
+    const instance = this.registry.instances().find(item => item.kind.id === 'forum' && item.enabled)
+    const reviewRoom = instance?.config?.reviewRoom
+    if (!instance || typeof reviewRoom !== 'string' || !reviewRoom) return
+    const topic = ticket.execution?.name ?? ticket.id.slice(0, 8)
+    try {
+      // The agent's own message is dropped at the Source boundary; it exists so the review topic has something to say.
+      await this.registry.post(instance.id, {
+        scope: reviewRoom, topic, label: `验收 · ${ticket.title}`,
+        actor: 'superagent', actorName: 'superagent', human: false,
+        text: `${ticket.title}\n\n${summary}`,
+      })
+      this.engine.bindThread(ticket.id, { source: instance.id, id: forumThreadId(reviewRoom, topic) }, true,
+        { label: `验收 · ${ticket.title}`, room: 'review', topic })
+    } catch {
+      // A review thread is a convenience, not a rule: without it the Ticket simply ends when its worker reports ready.
+    }
+  }
+
+  private onEvent(event: DomainEvent): void {
+    this.events.push({ type: event.type, at: event.at, data: event.data })
+    if (this.events.length > 200) this.events.shift()
+    // Routing happens after the commit, on the next pass: the main Session reads a world that already agreed with itself.
+    if (event.type === 'trigger.received') this.passes.received(event.data.triggerId)
+  }
+
+  /** The first start gets one forum with two rooms and one allowed sender, so the panel can be used immediately. */
+  private seed(): void {
+    if (this.store.settingsRevision() > 0) return
+    const now = new Date().toISOString()
+    this.settings.save('policy', {
+      rules: DEFAULTS.policy.rules,
+      sources: {
+        forum: {
+          allowed: [{ id: 'mei', name: 'Mei' }, { id: 'lin', name: 'Lin' }],
+          bots: [{ id: 'ci-bot', name: 'CI' }],
+          admission: {},
+        },
+      },
+    }, 0, 'sync')
+    this.settings.save('eval', { mode: 'observe', timeoutSeconds: DEFAULTS.eval.timeoutSeconds }, this.settings.revision(), 'sync')
+    this.settings.save('executor', DEFAULTS.executor, this.settings.revision(), 'sync')
+    this.settings.save('source:forum', {
+      enabled: true,
+      config: {
+        kind: 'forum', agent: 'superagent', reviewRoom: 'review',
+        rooms: [
+          { id: 'general', name: '综合讨论', observesAll: true },
+          { id: 'support', name: '用户支持', observesAll: false },
+          { id: 'design', name: '设计评审', observesAll: true },
+          { id: 'review', name: '验收', observesAll: false },
+        ],
+      },
+    }, this.settings.revision(), 'sync')
+    this.settings.save('source:hook', {
+      enabled: false,
+      config: { kind: 'hook', sink: '', observeAll: true, threads: [{ id: 'inbox', name: 'Inbox' }] },
+    }, this.settings.revision(), 'sync')
+    void now
+  }
+
+  /** Start the clock and resume what a crash interrupted. */
+  async start(): Promise<void> {
+    if (this.started) return
+    this.started = true
+    this.effects.start()
+    this.passes.start()
+    // Resume Assignments that were running when the process stopped, oldest Ticket first, as the original does.
+    for (const ticket of this.store.tickets.open().sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+      const running = ticket.assignments.find(assignment => assignment.state === 'running')
+      if (running) this.engine.assignmentInterrupted(ticket.id, running.id)
+    }
+    await this.passes.run()
+  }
+
+  async stop(): Promise<void> {
+    this.passes.stop()
+    await this.effects.stop()
+    this.store.close()
+  }
+
+  settingsView(): AppSettings { return this.settings.current() }
+
+  /** Which judge answers, said plainly so the panel does not imply a model is thinking when it is not. */
+  judgeLabel(): { name: string; detail: string } {
+    return this.judge.name === 'llm'
+      ? { name: 'llm', detail: this.judge.model ?? 'model' }
+      : { name: 'heuristic', detail: '本地启发式判定（未配置模型）' }
+  }
+}

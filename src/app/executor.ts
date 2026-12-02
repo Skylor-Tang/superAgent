@@ -1,0 +1,257 @@
+/**
+ * The Executor: one worker per Ticket, launched as an effect and reporting through the Engine.
+ *
+ * The Executor is outside the domain — it has directories, processes and time — and the Assignment is the seam. Everything
+ * it does that matters is reported back as a fact: the Assignment started, Inputs reached the worker, the worker read them,
+ * the turn ended, or a report. The domain never learns what a shell is.
+ *
+ * Two backends ship: the built-in demo worker, and a configured `workerCommand` run inside the Ticket's directory (so a
+ * real agent CLI plugs in without touching the domain).
+ */
+import { spawn } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Executor } from '../core/ports.ts'
+import type { Assignment, Ticket } from '../core/model.ts'
+import type { EngineForExecutor } from '../core/engine.ts'
+import type { Settings } from './policy.ts'
+import type { Store } from './store.ts'
+import { Later, type Effects } from './effects.ts'
+import type { HealthBoard } from './health.ts'
+import { reasonText } from '../core/reasons.ts'
+
+const NEEDS_CONFIRMATION = /(需要确认|确认一下|你确认|不确定|要不要|选哪个|which one|should i|do you want|can you confirm)/i
+
+/** A directory name a person can recognise later: the title, slugged, plus the Ticket's short id. */
+export function ticketName(title: string, ticketId: string): string {
+  const slug = title.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'ticket'
+  return `${slug}-${ticketId.slice(0, 6)}`
+}
+
+/**
+ * The Executor. `start` and `deliver` only enqueue work; `stop` aborts the turn that is running. Worker slots are counted
+ * before a launch, so a slow Ticket delays only its own work, and a person's message can take the extra slot.
+ */
+export class LocalExecutor implements Executor {
+  private readonly turns = new Map<string, AbortController>()
+  private readonly store: Store
+  private readonly effects: Effects
+  private readonly engine: () => EngineForExecutor
+  private readonly settings: () => Settings
+  private readonly health: HealthBoard
+  private readonly now: () => string
+  private readonly onResult?: (ticket: Ticket, summary: string) => Promise<void> | void
+
+  constructor(options: {
+    store: Store; effects: Effects; engine: () => EngineForExecutor; settings: () => Settings
+    health: HealthBoard; now?: () => string
+    /** Awaited before a `ready` report, so the result can get its own Thread and the Ticket can follow it. */
+    onResult?: (ticket: Ticket, summary: string) => Promise<void> | void
+  }) {
+    this.store = options.store
+    this.effects = options.effects
+    this.engine = options.engine
+    this.settings = options.settings
+    this.health = options.health
+    this.now = options.now ?? (() => new Date().toISOString())
+    this.onResult = options.onResult
+    this.effects.register('launch', {
+      concurrency: 10,
+      backoffMs: 5_000,
+      maxMs: 300_000,
+      handler: payload => this.launch((payload as { ticketId: string; assignmentId: string })),
+    })
+    this.effects.register('delivery', {
+      concurrency: 4,
+      backoffMs: 2_000,
+      maxMs: 60_000,
+      handler: payload => this.deliverInputs((payload as { ticketId: string; assignmentId: string })),
+    })
+    this.health.claim('worker', 'the executor', 'executor')
+  }
+
+  start(ticket: Ticket, assignment: Assignment): void {
+    this.effects.enqueue('launch', ticket.id, { ticketId: ticket.id, assignmentId: assignment.id })
+  }
+
+  deliver(ticket: Ticket, assignment: Assignment): void {
+    this.effects.enqueue('delivery', ticket.id, { ticketId: ticket.id, assignmentId: assignment.id })
+  }
+
+  stop(ticket: Ticket, assignment: Assignment, reason: string): void {
+    // The abort reason names the Assignment, so a cancelled turn that still writes a report can be traced to its cause.
+    this.turns.get(ticket.id)?.abort(new Error(`${reason} (${assignment.id})`))
+    this.turns.delete(ticket.id)
+  }
+
+  /** How many workers hold a slot right now, for the panel's load figure. */
+  activeCount(): number { return this.turns.size }
+
+  /**
+   * Launch a pending Assignment: prepare the directory once, start the Assignment, then run a turn. A failed prepare
+   * fails the Ticket and records the output; a full slot defers without counting a failure.
+   */
+  private async launch(payload: { ticketId: string; assignmentId: string }): Promise<void> {
+    const ticket = this.store.tickets.get(payload.ticketId)
+    if (!ticket || ticket.ended) return
+    const assignment = ticket.assignments.find(item => item.id === payload.assignmentId)
+    if (!assignment || assignment.state === 'ended') return
+    const settings = this.settings()
+    if (this.turns.size >= settings.executor.maxWorkers && !this.turns.has(ticket.id)) throw new Later(5_000, 'No worker slot')
+    const directory = ticket.execution?.directory
+    if (!directory) throw new Error('The Ticket has no execution directory')
+    mkdirSync(directory, { recursive: true })
+    if (!this.store.kvGet(`prepared:${ticket.id}`)) {
+      if (settings.executor.prepare.trim()) {
+        const result = await this.run(settings.executor.prepare, directory, undefined)
+        if (result.code !== 0) {
+          this.engine().report(ticket.id, { state: 'failed', summary: `准备命令失败（退出码 ${result.code}）：${result.stderr.slice(-400)}` })
+          this.health.fail('worker', 'a prepare command failed')
+          return
+        }
+      }
+      this.store.kvSet(`prepared:${ticket.id}`, this.now())
+    }
+    writeFileSync(join(directory, 'assignment.md'), this.assignmentText(ticket))
+    this.engine().assignmentStarted(ticket.id, assignment.id)
+    await this.turn(ticket.id, assignment.id, true)
+  }
+
+  /** Hand a Ticket's waiting Inputs to the running Assignment, then run another turn. */
+  private async deliverInputs(payload: { ticketId: string; assignmentId: string }): Promise<void> {
+    const ticket = this.store.tickets.get(payload.ticketId)
+    const assignment = ticket?.assignments.find(item => item.id === payload.assignmentId)
+    if (!ticket || ticket.ended || !assignment || assignment.state !== 'running') return
+    const settings = this.settings()
+    if (this.turns.size > settings.executor.maxWorkers) throw new Later(2_000, 'No worker slot')
+    await this.turn(ticket.id, assignment.id, false)
+  }
+
+  /**
+   * One worker turn: take the undelivered Inputs, report them delivered and read, do the work, then report. A turn is
+   * cancellable by `stop`, and its abort is not a failure.
+   */
+  private async turn(ticketId: string, assignmentId: string, launch: boolean): Promise<void> {
+    const ticket = this.store.tickets.get(ticketId)
+    if (!ticket || ticket.ended) return
+    const ids = [...ticket.undelivered]
+    if (!launch) this.engine().inputsDelivered(ticketId, assignmentId, ids)
+    this.engine().inputsRead(ticketId, ids)
+    const inputs = ids.flatMap(id => {
+      const input = ticket.inputs.find(item => item.id === id)
+      return input ? [input] : []
+    })
+    const texts = inputs.map(input => input.kind === 'trigger'
+      ? this.store.triggers.get(input.triggerId)?.text ?? ''
+      : input.kind === 'text' || input.kind === 'note' ? input.text : '')
+    const controller = new AbortController()
+    this.turns.set(ticketId, controller)
+    try {
+      const settings = this.settings()
+      const lastText = texts.at(-1) ?? this.store.triggers.get(ticket.origin.triggerId)?.text ?? ''
+      const result = settings.executor.workerCommand.trim()
+        ? await this.run(settings.executor.workerCommand, ticket.execution!.directory,
+          { DSH_SUPERAGENT_TICKET: ticketId, DSH_SUPERAGENT_DIR: ticket.execution!.directory, INPUT: lastText }, controller.signal)
+        : { code: 0, stdout: '', stderr: '' }
+      if (controller.signal.aborted) return
+      if (result.code !== 0) {
+        this.engine().report(ticketId, { state: 'failed', summary: `worker 退出码 ${result.code}：${(result.stderr || result.stdout).slice(-400)}` })
+        return
+      }
+      const out = result.stdout.trim()
+      const request = lastText.trim()
+      const summary = out || this.demoSummary(ticket, request)
+      writeFileSync(join(ticket.execution!.directory, 'RESULT.md'), this.resultText(ticket, request, summary))
+      if (NEEDS_CONFIRMATION.test(request)) {
+        this.engine().report(ticketId, {
+          state: 'blocked',
+          summary: '需要你确认一个前提后才能继续。',
+          question: `关于「${request.slice(0, 60)}」：请确认目标口径，我再继续。`,
+          askedBy: this.askerOf(ticket),
+        })
+        this.health.ok('worker', 'reported blocked')
+        return
+      }
+      // The result gets a Thread of its own first (a review topic, in the forum Source), so the `ready` report means
+      // "awaiting review" instead of ending the Ticket outright.
+      try { await this.onResult?.(ticket, summary) } catch { /* a Source that cannot host a review keeps the Ticket at ready */ }
+      this.engine().report(ticketId, { state: 'ready', summary })
+      // A result is a Channel write, and only a ready Ticket may make one: the rule lives in the domain, not here.
+      try {
+        this.engine().reply({ purpose: 'result', ticketId, text: summary })
+      } catch { /* a Ticket without a channel keeps its result in the panel */ }
+      this.health.ok('worker', 'reported ready')
+    } catch (error) {
+      if (controller.signal.aborted) return
+      this.engine().report(ticketId, { state: 'failed', summary: error instanceof Error ? error.message : String(error) })
+      this.health.fail('worker', error instanceof Error ? error.message : String(error))
+    } finally {
+      this.turns.delete(ticketId)
+      try { this.engine().turnEnded(ticketId, assignmentId) } catch { /* the Ticket may have ended during the turn */ }
+    }
+  }
+
+  /**
+   * The built-in worker's result: honest about being a stub, and useful enough to read. It names the Ticket's request so a
+   * follow-up turn does not make the whole result look like it was about the follow-up.
+   */
+  private demoSummary(ticket: Ticket, request: string): string {
+    const followUp = request && request !== this.store.triggers.get(ticket.origin.triggerId)?.text
+      ? `本轮处理的是追问：「${request.replace(/^@\S+\s*/, '').slice(0, 40)}」。`
+      : ''
+    return `已按「${ticket.title}」交付演示结果，产物见 RESULT.md。${followUp}内建 worker 不修改仓库，接入真实 agent 请配置 workerCommand。`
+  }
+
+  private resultText(ticket: Ticket, request: string, summary: string): string {
+    return [
+      `# ${ticket.title}`,
+      '',
+      `- 工单：\`${ticket.id}\``,
+      `- 授权：${ticket.mandate.strength} · 策略版本 \`${ticket.mandate.policyVersion}\``,
+      `- 范围：${ticket.mandate.scope}`,
+      `- 规则：${ticket.mandate.basis.rules?.join(', ') || '（无）'}`,
+      `- 依据：${reasonText(ticket.mandate.basis.via === 'followup' ? [{ code: 'followup' }] : [])}`,
+      '',
+      '## 请求',
+      request,
+      '',
+      '## 结果',
+      summary,
+      '',
+      `产出于 ${this.now()}`,
+    ].join('\n')
+  }
+
+  private assignmentText(ticket: Ticket): string {
+    return [
+      `# 工单 ${ticket.id}`,
+      '',
+      `${ticket.title}`,
+      '',
+      `范围：${ticket.mandate.scope}`,
+      `授权强度：${ticket.mandate.strength}（${ticket.mandate.basis.via}）`,
+      `策略版本：${ticket.mandate.policyVersion}`,
+      ticket.mandate.basis.rules?.length ? `匹配规则：${ticket.mandate.basis.rules.join(', ')}` : '匹配规则：无',
+    ].join('\n')
+  }
+
+  /** The person's message that raised a question, so the answer goes back where it was asked. */
+  private askerOf(ticket: Ticket): string | undefined {
+    return ticket.inputs.flatMap(input => input.kind === 'trigger' && input.human ? [input.triggerId] : []).at(-1)
+      ?? (this.store.triggers.get(ticket.origin.triggerId)?.human ? ticket.origin.triggerId : undefined)
+  }
+
+  /** Run a command in a Ticket's directory, capturing its output. Credentials never appear here. */
+  private run(command: string, cwd: string, env?: Record<string, string>, signal?: AbortSignal):
+    Promise<{ code: number; stdout: string; stderr: string }> {
+    return new Promise((resolve, reject) => {
+      const child = spawn('sh', ['-c', command], { cwd, env: { ...process.env, ...env }, signal })
+      let stdout = ''
+      let stderr = ''
+      child.stdout?.on('data', (chunk: { toString(): string }) => { stdout += String(chunk) })
+      child.stderr?.on('data', (chunk: { toString(): string }) => { stderr += String(chunk) })
+      child.on('error', (error: Error) => reject(error))
+      child.on('close', (code: number | null) => resolve({ code: code ?? 0, stdout, stderr }))
+    })
+  }
+}

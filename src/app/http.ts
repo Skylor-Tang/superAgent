@@ -1,0 +1,229 @@
+/**
+ * The management API: the panel's only way in.
+ *
+ * It is the same surface the original exposes, with the same discipline: same-origin and loopback only, one status code per
+ * kind of failure, a body limit, and commands that answer with the record they changed so the panel never guesses.
+ */
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { UserError } from '../core/errors.ts'
+import type { Runtime } from './runtime.ts'
+import { createViews, type Views } from './views.ts'
+import type { SettingsBlock } from './policy.ts'
+import { RevisionConflict } from './settings.ts'
+import { LIMITS } from './limits.ts'
+import type { Decision, Ticket } from '../core/model.ts'
+import type { Reply } from '../core/replies.ts'
+
+/**
+ * Everything the API can answer with. Named rather than `unknown`, so a route that invents a new shape has to say so
+ * here instead of quietly changing the contract the panel reads.
+ */
+type ApiResult = ReturnType<Views[keyof Views]>
+  | { paused: boolean } | { queued: boolean } | { dropped: boolean } | { asked: boolean }
+  | { revision: number; policyVersion: string } | { triggerId: string } | { ok: true }
+  | { closed: boolean; outcome: 'merged' | 'closed' }
+  | Decision | Ticket | Reply | void
+
+const MAX_BODY = 256 * 1024
+
+class HttpError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+const json = (response: ServerResponse, status: number, body: ApiResult | { error: string; code?: string }): void => {
+  const text = JSON.stringify(body)
+  response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+  response.end(text)
+}
+
+const readBody = async (request: IncomingMessage): Promise<Record<string, unknown>> => {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of request) {
+    size += (chunk as Buffer).length
+    if (size > MAX_BODY) throw new HttpError(413, 'Request body is too large')
+    chunks.push(chunk as Buffer)
+  }
+  if (!chunks.length) return {}
+  try {
+    const value = JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('not an object')
+    return value as Record<string, unknown>
+  } catch {
+    throw new HttpError(400, 'Request body must be a JSON object')
+  }
+}
+
+/** Refuse anything that is not same-origin on this machine. */
+const guard = (request: IncomingMessage): void => {
+  const host = (request.headers.host ?? '').split(':')[0]
+  const local = host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === ''
+  if (!local) throw new HttpError(403, 'This API answers only on loopback')
+  const origin = request.headers.origin
+  if (!origin) return
+  let originHost: string
+  try {
+    originHost = new URL(origin).host
+  } catch {
+    throw new HttpError(403, 'The Origin header is not a URL')
+  }
+  if (originHost !== request.headers.host) throw new HttpError(403, 'Cross-origin requests are refused')
+}
+
+const str = (value: unknown, field: string, max = 4000): string => {
+  if (typeof value !== 'string' || !value.trim()) throw new HttpError(400, `${field} is required`)
+  if (value.length > max) throw new HttpError(400, `${field} is longer than ${max} characters`)
+  return value
+}
+
+const optionalStr = (value: unknown, max = 4000): string | undefined =>
+  typeof value === 'string' && value.length <= max ? value : undefined
+
+/** Route the panel's calls. Commands go through the Engine's role interfaces, never through the repositories. */
+export function createApi(runtime: Runtime) {
+  const views: Views = createViews(runtime)
+  const engine = runtime.engine
+
+  const post = async (path: string, body: Record<string, unknown>): Promise<ApiResult> => {
+    const routes: [RegExp, (match: RegExpMatchArray) => ApiResult | Promise<ApiResult>][] = [
+      [/^\/api\/pause$/, () => {
+        const paused = !!body.paused
+        runtime.settings.pause(paused)
+        runtime.passes.wake()
+        return { paused }
+      }],
+      [/^\/api\/sources\/([^/]+)\/posts$/, async match => {
+        const sourceId = decodeURIComponent(match[1]!)
+        const result = await runtime.registry.post(sourceId, {
+          scope: str(body.room, 'room', 60),
+          ...optionalStr(body.topic, 80) ? { topic: String(body.topic) } : {},
+          actor: str(body.actor, 'actor', 200),
+          ...body.actorName ? { actorName: String(body.actorName) } : {},
+          text: str(body.text, 'text', LIMITS.chatMessage),
+          human: body.human !== false,
+          ...body.addressed === 'mention' || body.addressed === 'direct' ? { addressed: body.addressed } : {},
+        })
+        // A person writing is the moment to run the clock, so the panel shows the candidate without waiting for the timer.
+        runtime.passes.wake()
+        return result
+      }],
+      [/^\/api\/decisions\/([^/]+)\/dismiss$/, match => engine.dismiss(decodeURIComponent(match[1]!))],
+      [/^\/api\/triggers\/([^/]+)\/reevaluate$/, match => {
+        const queued = engine.reevaluate(decodeURIComponent(match[1]!))
+        runtime.passes.wake()
+        return { queued }
+      }],
+      [/^\/api\/threads\/([^/]+)\/close$/, match => {
+        const thread = decodeURIComponent(match[1]!)
+        const source = thread.split(':')[0] ?? ''
+        const outcome = body.outcome === 'closed' ? 'closed' : 'merged'
+        runtime.registry.close(source, thread.slice(source.length + 1), outcome)
+        runtime.passes.wake()
+        return { closed: true, outcome }
+      }],
+      [/^\/api\/threads\/([^/]+)\/unsubscribe$/, match => {
+        const dropped = engine.unsubscribe(decodeURIComponent(match[1]!))
+        runtime.passes.wake()
+        return { dropped }
+      }],
+      [/^\/api\/tickets\/([^/]+)\/stop$/, match => engine.stopTicket(decodeURIComponent(match[1]!), optionalStr(body.reason, 300))],
+      [/^\/api\/tickets\/([^/]+)\/retry$/, match => {
+        const ticket = engine.retryTicket(decodeURIComponent(match[1]!))
+        runtime.passes.wake()
+        return ticket
+      }],
+      [/^\/api\/tickets\/([^/]+)\/status$/, match => ({ asked: engine.requestStatus(decodeURIComponent(match[1]!)) })],
+      [/^\/api\/tickets\/([^/]+)\/note$/, match => engine.note(decodeURIComponent(match[1]!), str(body.text, 'text', 2000))],
+      [/^\/api\/tickets\/([^/]+)\/reply$/, match => engine.reply({
+        purpose: str(body.purpose, 'purpose', 20) as 'answer' | 'result' | 'attention',
+        ticketId: decodeURIComponent(match[1]!),
+        text: str(body.text, 'text', LIMITS.chatMessage),
+        ...optionalStr(body.triggerId, 200) ? { triggerId: String(body.triggerId) } : {},
+      })],
+      [/^\/api\/settings\/([^/]+)$/, match => {
+        const block = decodeURIComponent(match[1]!) as SettingsBlock
+        const revision = Number(body.revision)
+        if (!Number.isInteger(revision)) throw new HttpError(400, 'revision is required')
+        const saved = runtime.settings.save(block, body.value, revision, 'panel')
+        runtime.passes.wake()
+        return { revision: saved.revision, policyVersion: runtime.settings.version() }
+      }],
+    ]
+    for (const [pattern, handler] of routes) {
+      const match = path.match(pattern)
+      if (match) return handler(match)
+    }
+    throw new HttpError(404, 'Unknown route')
+  }
+
+  const get = (path: string, query: URLSearchParams): ApiResult => {
+    if (path === '/api/state') return views.state()
+    if (path === '/api/health') return views.health()
+    if (path === '/api/overview') return views.overview()
+    if (path === '/api/sources') return views.sources()
+    if (path === '/api/threads') return views.threads((query.get('filter') ?? 'all') as 'all')
+    if (path === '/api/decisions') return views.decisions((query.get('filter') ?? 'all') as 'all')
+    if (path === '/api/tickets') return views.tickets((query.get('filter') ?? 'open') as 'open')
+    if (path === '/api/settings') return views.settings()
+    if (path === '/api/settings/history') return views.history()
+    if (path === '/api/search') return views.search(query.get('q') ?? '')
+
+    const conversation = path.match(/^\/api\/sources\/([^/]+)\/conversation$/)
+    if (conversation) {
+      return views.conversation(decodeURIComponent(conversation[1]!), query.get('room') ?? '', query.get('topic') ?? undefined)
+    }
+    const thread = path.match(/^\/api\/threads\/(.+)$/)
+    if (thread) {
+      const key = decodeURIComponent(thread[1]!)
+      const view = views.thread(key)
+      if (!view.ref) throw new HttpError(404, 'Unknown thread')
+      return view
+    }
+    const ticket = path.match(/^\/api\/tickets\/([^/]+)$/)
+    if (ticket) {
+      const view = views.ticket(decodeURIComponent(ticket[1]!))
+      if (!view) throw new HttpError(404, 'Unknown ticket')
+      return view
+    }
+    throw new HttpError(404, 'Unknown route')
+  }
+
+  /** Handle one API call. Returns false when the path is not the API's, so the static server may take it. */
+  return async function handle(request: IncomingMessage, response: ServerResponse): Promise<boolean> {
+    const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`)
+    if (!url.pathname.startsWith('/api/')) return false
+    try {
+      guard(request)
+      if (url.pathname === '/api/healthz') { json(response, 200, { ok: true }); return true }
+      if (request.method === 'GET') {
+        json(response, 200, get(url.pathname, url.searchParams))
+        return true
+      }
+      if (request.method === 'POST') {
+        const body = await readBody(request)
+        json(response, 200, await post(url.pathname, body))
+        return true
+      }
+      throw new HttpError(405, 'Only GET and POST are supported')
+    } catch (error) {
+      if (error instanceof UserError) {
+        json(response, error.missing ? 404 : 400, { error: error.message, code: error.code })
+        return true
+      }
+      if (error instanceof RevisionConflict) {
+        json(response, 409, { error: error.message, code: 'revisionConflict' })
+        return true
+      }
+      if (error instanceof HttpError) {
+        json(response, error.status, { error: error.message })
+        return true
+      }
+      json(response, 500, { error: error instanceof Error ? error.message : String(error) })
+      return true
+    }
+  }
+}
