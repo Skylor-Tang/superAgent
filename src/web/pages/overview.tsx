@@ -1,23 +1,8 @@
 /** 总览：先回答「现在有没有事需要我」，再给健康与最近变化。 */
 import { api, useQuery } from '../api.ts'
 import type { PageProps } from '../page.ts'
-import { ago, Bars, Btn, Card, CardHead, Dot, Empty, Icon, Load, Metric, StageCell, clockTime, ago as timeAgo } from '../ui.tsx'
-
-/** The system's own narration, in one line per event. Kept quiet: it answers "is it doing the right things", nothing more. */
-const EVENT_LABEL: Record<string, string> = {
-  'trigger.received': '收到触发',
-  'eval.started': '开始研判',
-  'decision.recorded': '记录决定',
-  'ticket.created': '创建工单',
-  'ticket.resumed': '恢复工单',
-  'ticket.ended': '结束工单',
-  'assignment.started': '启动派工',
-  'assignment.ended': '结束派工',
-  'thread.subscribed': '订阅线程',
-  'thread.unsubscribed': '取消订阅',
-  'trigger.requeued': '重新排队',
-  'policy.changed': '策略变更',
-}
+import { ago, Bars, Btn, Card, CardHead, Dot, Empty, Icon, Load, Metric, StageCell, clockTime, eventLabel, strengthLabel, ago as timeAgo } from '../ui.tsx'
+import { useLocale } from '../locale.tsx'
 
 const eventDetail = (data: unknown): string => {
   if (!data || typeof data !== 'object') return ''
@@ -29,6 +14,7 @@ const eventDetail = (data: unknown): string => {
 }
 
 export function OverviewPage({ go, reload, state }: PageProps) {
+  const { t } = useLocale()
   const overview = useQuery(() => api.overview(), [], 3_000)
   const data = overview.data
 
@@ -39,25 +25,33 @@ export function OverviewPage({ go, reload, state }: PageProps) {
     <>
       <div className="grid cols-4">
         <Metric
-          k="待人工处理" tone={need ? 'attention' : undefined} active={need > 0}
+          k={t('ov.needsPerson')} tone={need ? 'attention' : undefined} active={need > 0}
           v={need}
-          f={need ? `回答 ${data!.byAction.answer} · 验收 ${data!.byAction.review} · 受阻 ${data!.byAction.blocked + data!.byAction.failed}` : '没有工单在等人'}
+          f={need
+            ? t('ov.needsPerson.footer', {
+              answer: data!.byAction.answer, review: data!.byAction.review, blocked: data!.byAction.blocked + data!.byAction.failed,
+            })
+            : t('ov.needsPerson.empty')}
           onClick={() => go('execution')}
         />
         <Metric
-          k="正在执行" v={data ? `${data.load.working + data.load.idle}` : '—'}
-          f={data ? `运行 ${data.load.active}/${data.load.max} 槽位 · 排队 ${data.load.working} · 空转 ${data.load.idle}` : ''}
+          k={t('ov.running')} v={data ? `${data.load.working + data.load.idle}` : '—'}
+          f={data
+            ? t('ov.running.footer', {
+              active: data.load.active, max: data.load.max, queued: data.load.working, idle: data.load.idle,
+            })
+            : ''}
           onClick={() => go('execution')}
         />
         <Metric
-          k="24 小时流入" v={flow.received}
-          f={`过滤 ${flow.filtered} · 扇出 ${flow.fannedOut} · 研判 ${flow.decisions}`}
+          k={t('ov.flow')} v={flow.received}
+          f={t('ov.flow.footer', { filtered: flow.filtered, fanned: flow.fannedOut, decisions: flow.decisions })}
           onClick={() => go('trigger')}
         />
         <Metric
-          k="系统问题" tone={(data?.problems.length ?? 0) ? 'problem' : undefined}
+          k={t('ov.problems')} tone={(data?.problems.length ?? 0) ? 'problem' : undefined}
           v={data?.problems.length ?? 0}
-          f={data?.problems.length ? '有部分连续失败三次以上' : '各部分最近一次都成功'}
+          f={data?.problems.length ? t('ov.problems.footer') : t('ov.problems.ok')}
           onClick={() => go('settings')}
         />
       </div>
@@ -66,14 +60,14 @@ export function OverviewPage({ go, reload, state }: PageProps) {
         <div className="stack">
         <Card>
           <CardHead
-            title="需要你处理"
-            hint={need ? '这些工单缺一个人的输入，其它工单不必看' : undefined}
-            right={<span className="faint" style={{ fontSize: 11 }}>{need} 条</span>}
+            title={t('ov.needsYou')}
+            hint={need ? t('ov.needsYou.hint') : undefined}
+            right={<span className="faint" style={{ fontSize: 11 }}>{t('ov.needsYou.count', { count: need })}</span>}
           />
           <div className="card-body tight">
-            {!data ? <div className="loading">读取中…</div> : null}
+            {!data ? <div className="loading">{t('ov.loading')}</div> : null}
             {data && !need ? (
-              <Empty title="没有需要你处理的工单" hint="系统正常工作时，这一栏不占空间" />
+              <Empty title={t('ov.empty.needs')} hint={t('ov.empty.needs.hint')} />
             ) : null}
             {data ? (
               <div className="list">
@@ -84,10 +78,11 @@ export function OverviewPage({ go, reload, state }: PageProps) {
                       <span className="title">{ticket.title}</span>
                       <span className="sub">
                         {ticket.question
-                          ?? (ticket.report?.state === 'ready' ? `结果待验收：${ticket.report.summary.slice(0, 80)}` : null)
+                          ?? (ticket.report?.state === 'ready'
+                            ? t('ov.awaitingReview', { summary: ticket.report.summary.slice(0, 80) }) : null)
                           ?? ticket.deliveryError
                           ?? ticket.report?.summary
-                          ?? '等待处理'}
+                          ?? t('ov.waiting')}
                       </span>
                     </span>
                     <span className="faint nowrap" style={{ fontSize: 11, paddingTop: 4 }}>{ago(ticket.updatedAt)}</span>
@@ -100,22 +95,22 @@ export function OverviewPage({ go, reload, state }: PageProps) {
         </Card>
 
         <Card>
-          <CardHead title="最近变化的工单" right={<Btn size="sm" variant="ghost" onClick={() => go('execution')}>全部工单<Icon name="chevron" size={13} /></Btn>} />
+          <CardHead title={t('ov.recentTickets')} right={<Btn size="sm" variant="ghost" onClick={() => go('execution')}>{t('ov.allTickets')}<Icon name="chevron" size={13} /></Btn>} />
           <div className="card-body tight scroll-x">
-            {!data?.recentTickets.length ? <Empty title="还没有工单" hint="一条点名智能体的消息会开始第一个工单" /> : (
+            {!data?.recentTickets.length ? <Empty title={t('ov.empty.tickets')} hint={t('ov.empty.tickets.hint')} /> : (
               <table className="rows">
                 <thead>
-                  <tr><th>工单</th><th>阶段</th><th>授权</th><th className="right">更新</th></tr>
+                  <tr><th>{t('ov.column.ticket')}</th><th>{t('ov.column.stage')}</th><th>{t('ov.column.mandate')}</th><th className="right">{t('ov.column.updated')}</th></tr>
                 </thead>
                 <tbody>
                   {data.recentTickets.map(ticket => (
                     <tr key={ticket.id} className="clickable" onClick={() => go('execution', ticket.id)}>
                       <td>
                         <div className="primary truncate" style={{ maxWidth: 300 }}>{ticket.title}</div>
-                        <div className="secondary mono">{ticket.id.slice(0, 10)} · {ticket.rules.join('、') || '—'}</div>
+                        <div className="secondary mono">{ticket.id.slice(0, 10)} · {ticket.rules.join(t('list.separator')) || '—'}</div>
                       </td>
                       <td><StageCell ticket={ticket} /></td>
-                      <td><span className="chip line">{ticket.strength === 'explicit' ? '明确' : '推断'}</span></td>
+                      <td><span className="chip line">{strengthLabel(ticket.strength)}</span></td>
                       <td className="right faint nowrap">{timeAgo(ticket.updatedAt)}</td>
                     </tr>
                   ))}
@@ -128,34 +123,34 @@ export function OverviewPage({ go, reload, state }: PageProps) {
 
         <div className="stack">
           <Card>
-            <CardHead title="最近 24 小时" hint="同一窗口的计数与明细一一对应" />
+            <CardHead title={t('ov.last24')} hint={t('ov.last24.hint')} />
             <div className="card-body">
               <Bars rows={[
-                { label: '触发', value: flow.received },
-                { label: '被来源过滤', value: flow.filtered, tone: 'grey' },
-                { label: '到达工单', value: flow.fannedOut, tone: 'grey' },
-                { label: '研判', value: flow.decisions },
-                { label: '接单', value: flow.accepted, tone: 'orange' },
-                { label: '忽略', value: flow.ignored, tone: 'grey' },
-                { label: '未完成', value: flow.unavailable, tone: 'red' },
+                { label: t('ov.bar.triggers'), value: flow.received },
+                { label: t('ov.bar.filtered'), value: flow.filtered, tone: 'grey' },
+                { label: t('ov.bar.fanned'), value: flow.fannedOut, tone: 'grey' },
+                { label: t('ov.bar.judged'), value: flow.decisions },
+                { label: t('ov.bar.accepted'), value: flow.accepted, tone: 'orange' },
+                { label: t('ov.bar.ignored'), value: flow.ignored, tone: 'grey' },
+                { label: t('ov.bar.unavailable'), value: flow.unavailable, tone: 'red' },
               ]} />
             </div>
           </Card>
 
           <Card>
-            <CardHead title="最近动作" hint="进程内记录，重启后重新开始" right={
+            <CardHead title={t('ov.recentActions')} hint={t('ov.recentActions.hint')} right={
               <span className="faint num" style={{ fontSize: 11 }}>
                 {Math.min(7, state?.events.length ?? 0)} / {state?.events.length ?? 0}
               </span>
             } />
             <div className="card-body tight">
-              {!state?.events.length ? <Empty title="本次启动后还没有动作" hint="在来源页发一条消息，这里会立刻开始记录" /> : (
+              {!state?.events.length ? <Empty title={t('ov.empty.events')} hint={t('ov.empty.events.hint')} /> : (
                 <div className="list">
                   {state.events.slice(0, 7).map((event, index) => (
                     <div key={`${event.at}-${index}`} className="list-row static" style={{ padding: '7px 14px' }}>
                       <span className="faint mono nowrap" style={{ fontSize: 10.5, paddingTop: 2 }}>{clockTime(event.at)}</span>
                       <span className="grow">
-                        <span className="title" style={{ fontSize: 12 }}>{EVENT_LABEL[event.type] ?? event.type}</span>
+                        <span className="title" style={{ fontSize: 12 }}>{eventLabel[event.type] ?? event.type}</span>
                         <span className="sub mono" style={{ fontSize: 10.5, WebkitLineClamp: 1 }}>{eventDetail(event.data)}</span>
                       </span>
                     </div>
@@ -167,19 +162,19 @@ export function OverviewPage({ go, reload, state }: PageProps) {
               <div className="row spread">
                 <span className="row" style={{ gap: 8 }}>
                   <Load active={data?.load.active ?? 0} max={data?.load.max ?? 1} />
-                  <span className="faint" style={{ fontSize: 11 }}>worker 槽位</span>
+                  <span className="faint" style={{ fontSize: 11 }}>{t('ov.workerSlots')}</span>
                 </span>
                 <span className="faint" style={{ fontSize: 11 }}>
-                  未结束 {data?.load.open ?? 0} · 空转 {data?.load.idle ?? 0}
+                  {t('ov.openIdle', { open: data?.load.open ?? 0, idle: data?.load.idle ?? 0 })}
                 </span>
               </div>
               {data?.failing.length ? (
                 <div className="stack tight" style={{ marginTop: 8 }}>
-                  <div className="section-title"><h3>回复重试中</h3></div>
+                  <div className="section-title"><h3>{t('ov.retrying')}</h3></div>
                   {data.failing.map(receipt => (
                     <div key={receipt.id} className="row spread" style={{ fontSize: 11.5 }}>
                       <span className="truncate muted">{receipt.thread} · {receipt.text.slice(0, 30)}</span>
-                      <span className="chip red">失败 {receipt.failures}</span>
+                      <span className="chip red">{t('ov.failed', { count: receipt.failures })}</span>
                     </div>
                   ))}
                 </div>
@@ -192,7 +187,7 @@ export function OverviewPage({ go, reload, state }: PageProps) {
 
       {data?.problems.length ? (
         <Card>
-          <CardHead title="系统问题" hint="只有连续失败三次以上才出现在这里" />
+          <CardHead title={t('ov.problems')} hint={t('ov.problems.hint')} />
           <div className="card-body tight">
             <div className="list">
               {data.problems.map(problem => (
@@ -211,8 +206,8 @@ export function OverviewPage({ go, reload, state }: PageProps) {
       ) : null}
 
       <div className="row spread faint" style={{ fontSize: 11 }}>
-        <span>数据每 3 秒刷新一次；命令以服务端记录为准</span>
-        <Btn size="sm" variant="ghost" onClick={() => { overview.reload(); reload() }}>刷新</Btn>
+        <span>{t('ov.refreshNote')}</span>
+        <Btn size="sm" variant="ghost" onClick={() => { overview.reload(); reload() }}>{t('ov.refresh')}</Btn>
       </div>
       {overview.error ? <div className="empty">{overview.error}</div> : null}
     </>

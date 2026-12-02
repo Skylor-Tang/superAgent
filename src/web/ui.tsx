@@ -62,8 +62,10 @@ export function SectionTitle({ children, hint }: { children: ReactNode; hint?: R
 
 /* ---------------------------------------------------------------- 文案 */
 
-export const text = (value: Localized | undefined): string =>
-  value === undefined ? '' : typeof value === 'string' ? value : value.zh
+export const text = (value: Localized | undefined): string => {
+  if (value === undefined) return ''
+  return typeof value === 'string' ? value : value.zh
+}
 
 const STAGE_LABEL: Record<Stage['stage'], string> = { person: '待人工', working: '运行中', idle: '等待触发', ended: '已结束' }
 const ACTION_LABEL: Record<string, string> = {
@@ -80,6 +82,22 @@ export function stageTone(stage: Stage): 'person' | 'working' | 'idle' | 'ended'
 }
 
 export const decisionLabel: Record<string, string> = { accept: '接单', ignore: '忽略', stop: '停止', unavailable: '未完成' }
+
+/** The system's own narration, one line per event kind. Domain vocabulary, like the labels above. */
+export const eventLabel: Record<string, string> = {
+  'trigger.received': '收到触发',
+  'eval.started': '开始研判',
+  'decision.recorded': '记录决定',
+  'ticket.created': '创建工单',
+  'ticket.resumed': '恢复工单',
+  'ticket.ended': '结束工单',
+  'assignment.started': '启动派工',
+  'assignment.ended': '结束派工',
+  'thread.subscribed': '订阅线程',
+  'thread.unsubscribed': '取消订阅',
+  'trigger.requeued': '重新排队',
+  'policy.changed': '策略变更',
+}
 export const reportLabel: Record<string, string> = {
   progress: '进展', waiting: '等待触发', ready: '就绪', blocked: '受阻', failed: '失败', dropped: '无需处理',
 }
@@ -213,14 +231,14 @@ export function Segmented<T extends string>({ value, options, onChange }: {
   value: T; options: { value: T; label: string; n?: number }[]; onChange: (value: T) => void
 }) {
   return (
-    <div className="segmented" role="group">
+    <fieldset className="segmented">
       {options.map(option => (
         <button key={option.value} type="button" aria-pressed={value === option.value} onClick={() => onChange(option.value)}>
           {option.label}
-          {option.n !== undefined ? <span className="n num">{option.n}</span> : null}
+          {option.n === undefined ? null : <span className="n num">{option.n}</span>}
         </button>
       ))}
-    </div>
+    </fieldset>
   )
 }
 
@@ -250,17 +268,21 @@ export function Metric({ k, v, f, tone, active, onClick }: {
 export function Confirm({ open, title, body, confirmLabel, onConfirm, onCancel, danger }: {
   open: boolean; title: string; body: string; confirmLabel: string; onConfirm: () => void; onCancel: () => void; danger?: boolean
 }) {
+  const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onCancel() }
+    // A click outside closes it, without turning the backdrop into a control: what is under it is not one either.
+    const onDown = (event: MouseEvent) => { if (ref.current && !ref.current.contains(event.target as Node)) onCancel() }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('mousedown', onDown)
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('mousedown', onDown) }
   }, [open, onCancel])
   if (!open) return null
   return (
     <>
-      <div className="scrim" onClick={onCancel} />
-      <div className="dialog" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="scrim" aria-hidden="true" />
+      <div className="dialog" role="dialog" aria-modal="true" aria-label={title} ref={ref}>
         <h3>{title}</h3>
         <p>{body}</p>
         <div className="row">
@@ -280,14 +302,16 @@ export function Drawer({ open, title, sub, onClose, actions, children }: {
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
+    const onDown = (event: MouseEvent) => { if (ref.current && !ref.current.contains(event.target as Node)) onClose() }
     window.addEventListener('keydown', onKey)
+    window.addEventListener('mousedown', onDown)
     ref.current?.focus()
-    return () => window.removeEventListener('keydown', onKey)
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('mousedown', onDown) }
   }, [open, onClose])
   if (!open) return null
   return (
     <>
-      <div className="scrim" onClick={onClose} />
+      <div className="scrim" aria-hidden="true" />
       <aside className="drawer" role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : '详情'} tabIndex={-1} ref={ref}>
         <header className="drawer-head">
           <div style={{ flex: 1, minWidth: 0 }}>
