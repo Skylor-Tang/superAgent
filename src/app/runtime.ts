@@ -108,6 +108,7 @@ export class Runtime {
     this.settings.attach(this.engine)
 
     if (options.seed ?? true) this.seed()
+    this.ensureSourceBlocks()
     this.recordPrompts()
   }
 
@@ -181,8 +182,9 @@ export class Runtime {
     return (['admission', 'rules', 'replies'] as const).map(name => `${name}:${state.from[name]}`).join(' ')
   }
 
-  private seed(): void {    if (this.store.settingsRevision() > 0) return
-    const now = new Date().toISOString()
+  /** The settings a brand-new database starts with. Source blocks are deliberately absent: each kind supplies its own. */
+  private seed(): void {
+    if (this.store.settingsRevision() > 0) return
     this.settings.save('policy', {
       rules: DEFAULTS.policy.rules,
       sources: {
@@ -195,32 +197,23 @@ export class Runtime {
     }, 0, 'sync')
     this.settings.save('eval', { mode: 'observe', timeoutSeconds: DEFAULTS.eval.timeoutSeconds }, this.settings.revision(), 'sync')
     this.settings.save('executor', DEFAULTS.executor, this.settings.revision(), 'sync')
-    this.settings.save('source:forum', {
-      enabled: true,
-      config: {
-        kind: 'forum', agent: 'superagent', reviewRoom: 'review',
-        rooms: [
-          { id: 'general', name: '综合讨论', observesAll: true },
-          { id: 'support', name: '用户支持', observesAll: false },
-          { id: 'design', name: '设计评审', observesAll: true },
-          { id: 'review', name: '验收', observesAll: false },
-        ],
-      },
-    }, this.settings.revision(), 'sync')
-    this.settings.save('source:hook', {
-      enabled: false,
-      config: { kind: 'hook', sink: '', observeAll: true, threads: [{ id: 'inbox', name: 'Inbox' }] },
-    }, this.settings.revision(), 'sync')
-    // A GitHub instance starts switched off with a placeholder repository: the four entry points are already the rows a
-    // policy must admit, so enabling it is one field and one switch, not code.
-    this.settings.save('source:github', {
-      enabled: false,
-      config: {
-        kind: 'github', repo: 'owner/name', agent: 'superagent', token: '', apiBase: 'https://api.github.com',
-        rows: { issue: true, pr: true, comment: true, ci: true },
-      },
-    }, this.settings.revision(), 'sync')
-    void now
+  }
+
+  /**
+   * Give every registered kind a configuration block when the database has none for it.
+   *
+   * Seeding runs once, on a brand-new database. A kind added afterwards would otherwise be registered in code and absent
+   * everywhere else — missing from the panel, from the admission table, and impossible to configure — which is what
+   * happened to the GitHub Source on an install that predated it. The starting point lives on the kind, so adding a
+   * Source stays a change in one file and reaches existing installs on their next start.
+   */
+  private ensureSourceBlocks(): void {
+    for (const kind of this.registry.kindsList()) {
+      if (!kind.defaults) continue
+      if (this.store.kvGet(`settings-block:source:${kind.id}`)) continue
+      const { enabled, config } = kind.defaults()
+      this.settings.save(`source:${kind.id}`, { enabled, config }, this.settings.revision(), 'sync')
+    }
   }
 
   /** Start the clock and resume what a crash interrupted. */

@@ -169,6 +169,15 @@ export const githubSource: SourceKind = {
       { key: 'ci', label: { zh: '默认分支 CI', en: 'Default-branch CI' }, type: 'switch' },
     ] },
   ],
+  // Starts switched off with a placeholder repository: the four entry points are already the rows a policy must admit,
+  // so enabling it is one field and one switch, not code.
+  defaults: () => ({
+    enabled: false,
+    config: {
+      kind: 'github', repo: 'owner/name', agent: 'superagent', token: '', apiBase: 'https://api.github.com',
+      rows: { issue: true, pr: true, comment: true, ci: true },
+    },
+  }),
   validate,
   scopes: config => {
     const rows = asConfig(config).rows

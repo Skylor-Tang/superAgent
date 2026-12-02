@@ -114,6 +114,18 @@ export const forumSource: SourceKind = {
       hint: { zh: '结果在这里开一个话题，工单跟随它直到被验收（相当于 PR）', en: 'A result opens a topic here and the Ticket follows it until it is accepted (like a pull request)' },
     },
   ],
+  defaults: () => ({
+    enabled: true,
+    config: {
+      kind: 'forum', agent: 'superagent', reviewRoom: 'review',
+      rooms: [
+        { id: 'general', name: '综合讨论', observesAll: true },
+        { id: 'support', name: '用户支持', observesAll: false },
+        { id: 'design', name: '设计评审', observesAll: true },
+        { id: 'review', name: '验收', observesAll: false },
+      ],
+    },
+  }),
   validate,
   scopes: config => asConfig(config).rooms.map(room => ({ id: room.id, label: room.name, observed: room.observesAll })),
   scope(config, trigger): ScopeResult {

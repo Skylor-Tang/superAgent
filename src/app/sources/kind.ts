@@ -19,6 +19,9 @@ export interface FieldSpec {
 /** One receiving scope of a Source, and the admission-table row it maps to. */
 export interface ReceivingScope { id: string; label: Localized | string; observed: boolean }
 
+/** The instance a database gets for a kind it has never configured: whether it starts on, and what it holds. */
+export interface SourceDefaults { enabled: boolean; config: Record<string, unknown> }
+
 /**
  * A Source kind. A kind is reusable code; an instance is one configuration of it. The kind keeps its own words
  * internally (message, room, comment) and translates them into Triggers at the boundary.
@@ -28,6 +31,14 @@ export interface SourceKind {
   title: Localized
   description: Localized
   fields: FieldSpec[]
+  /**
+   * The instance this kind gets when a database has none for it.
+   *
+   * Seeding only happens on a brand-new database, so a kind added after an install was first seeded would otherwise exist
+   * in code and nowhere else — registered, but absent from the panel and impossible to configure. A kind that can describe
+   * its own starting point therefore reaches an existing install on its next start.
+   */
+  defaults?(): SourceDefaults
   /**
    * Validate a stored configuration and return it in canonical form. A kind that rejects it disables its instance; the
    * returned object is the only shape the rest of the kind ever receives.

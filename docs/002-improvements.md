@@ -341,3 +341,24 @@ worker 那条**没有超时**、429 与错误信息全靠自己拼。现在两�
 
 **证据**：54 个测试全绿（stub provider 驱动的是 SDK 路径，不是旧的手写路径）；真实网关端到端跑通——研判判出
 accept 并给了中文理由，worker（GLM）改了演示仓库第 9 行、自己 `grep` 确认后写报告，`git diff` 为 1 增 1 删。
+
+## 12. Source 的默认配置由 kind 自己给出
+
+加 GitHub Source 时踩到一个坑：`seed()` 只在全新数据库上跑（`settingsRevision() > 0` 就返回），所以这个 kind 在
+**任何已经播种过的库上都是隐形的**——代码里注册了，但 `/api/sources` 不列、面板看不到、准入表里没有这一行。
+`instances()` 遍历的是**已存的配置块**，没有块的 kind 根本不会出现。
+
+修法是把默认值挪到契约上，而不是继续散落在 `runtime.ts`：
+
+| 决定 | 理由 |
+|---|---|
+| `SourceKind.defaults?()` 返回 `{ enabled, config }` | 「一个新实例长什么样」是 kind 自己的知识，加一个 Source 仍然是改一个文件 |
+| 启动时补齐缺失的块，而不是重跑 seed | seed 的语义是「全新库的初始状态」；补齐的语义是「这个 kind 还没被配置过」，两者不同 |
+| 只补缺失，绝不覆盖 | 已配置的实例（含人设的开关与仓库名）不会被一次重启改掉；实测重启前后 `revision` 都是 17 |
+| 填充记为 `sync` 修订 | 与其余播种一致，设置历史里看得出这一块是什么时候来的 |
+
+`seed()` 现在只管 policy / eval / executor；三个 Source 的 24 行字面量删掉了。
+
+**证据** `tests/sources.spec.ts` 3 项：每个已注册 kind 的默认值自身必须能通过自己的 `validate`、并至少给出一个接收范围；
+删掉 `source:github` 块后重启必须把它补回来且 `problem` 为空；已配置的块重启后不被覆盖。
+第 2 项在去掉 `ensureSourceBlocks()` 调用时会失败（已验证）。

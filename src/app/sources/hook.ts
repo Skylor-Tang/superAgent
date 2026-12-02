@@ -42,6 +42,10 @@ export const hookSource: SourceKind = {
       { key: 'name', label: { zh: '名称', en: 'Name' }, type: 'text' },
     ] },
   ],
+  defaults: () => ({
+    enabled: false,
+    config: { kind: 'hook', sink: '', observeAll: true, threads: [{ id: 'inbox', name: 'Inbox' }] },
+  }),
   validate,
   scopes: config => asConfig(config).threads.map(thread => ({ id: thread.id, label: thread.name, observed: asConfig(config).observeAll })),
   scope(config, trigger): ScopeResult {
