@@ -15,6 +15,14 @@ const channelKey = (message: OutboundMessage): string =>
   `${message.channel.source}:${message.channel.thread}:${JSON.stringify(message.channel.address)}`
 
 /**
+ * How long a message may keep giving way to an earlier one before it takes its own turn.
+ *
+ * A deferral is not a failure, so nothing else would ever release a queue whose head cannot go out. Ten minutes keeps
+ * ordinary ordering in place and lets a wedged conversation recover without a person noticing it was stuck.
+ */
+const BEHIND_DEADLINE_MS = 10 * 60_000
+
+/**
  * The receipts of the messages the Engine and Sources queued. Idempotent by id: an id queued before keeps its first
  * message, so a retried accept never sends a second acknowledgement.
  */
@@ -61,10 +69,24 @@ export class Outbox implements OutboxPort {
   private async deliver(message: OutboundMessage): Promise<void> {
     const receipt = this.store.receipt(message.id)
     if (!receipt || receipt.status !== 'pending') return
-    if (this.store.receiptBehind(message.ticketId, channelKey(message), message.id)) throw new Later(5_000, 'An earlier message waits')
+    if (this.waitsBehind(receipt, message)) throw new Later(5_000, 'An earlier message waits')
     const result = await this.registry.send(message)
     if (result === 'sent') { this.store.receiptSettle(message.id, 'sent'); this.health.ok('reply'); return }
     if (result === 'waiting') throw new Later(5_000, 'The Source is off or unreachable')
     this.store.receiptSettle(message.id, 'dropped', result === 'gone' ? 'channelGone' : 'channelIgnored')
+  }
+
+  /**
+   * Whether this message must still give way, and for how long it may keep doing so.
+   *
+   * Waiting behind an earlier message keeps a conversation in order. Waiting forever does not: if the head of the queue
+   * cannot go out — a Source that keeps answering `waiting`, a stuck turn — then everything behind it would defer for
+   * ever, silently, because a deferral is not a failure. So a message stops giving way after `BEHIND_DEADLINE_MS` and
+   * takes its own turn: a late reply is a smaller problem than a muted conversation.
+   */
+  private waitsBehind(receipt: Receipt, message: OutboundMessage): boolean {
+    const waitedMs = Date.now() - Date.parse(receipt.at)
+    if (Number.isFinite(waitedMs) && waitedMs > BEHIND_DEADLINE_MS) return false
+    return this.store.receiptBehind(message.ticketId, channelKey(message), message.id)
   }
 }

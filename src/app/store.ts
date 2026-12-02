@@ -264,10 +264,18 @@ export class Store implements Repositories {
    * Whether an earlier message for the same Ticket and conversation still waits with fewer than three failures, so a
    * Ticket's messages to one conversation go out in the order they were queued.
    */
+  /**
+   * Whether `id` is still waiting behind an *earlier* queued message of its own Ticket for the same conversation.
+   *
+   * Earlier means queued earlier — insertion order, and nothing else. An earlier version asked only whether *any* other
+   * pending message existed, which deadlocked the queue: every message saw the others and deferred forever, and because
+   * a deferral is not a failure nothing ever looked wrong.
+   */
   receiptBehind(ticketId: string | undefined, channelKey: string, id: string): boolean {
     if (!ticketId) return false
-    return (this.one<{ n: number }>(`SELECT COUNT(*) AS n FROM outbox WHERE status = 'pending' AND ticket_id = ?
-      AND channel_key = ? AND failures < 3 AND id <> ?`, ticketId, channelKey, id)?.n ?? 0) > 0
+    return (this.one<{ n: number }>(`SELECT COUNT(*) AS n FROM outbox
+      WHERE status = 'pending' AND ticket_id = ? AND channel_key = ? AND failures < 3
+        AND rowid < (SELECT rowid FROM outbox WHERE id = ?)`, ticketId, channelKey, id)?.n ?? 0) > 0
   }
 
   receiptAdd(receipt: Receipt): void {
