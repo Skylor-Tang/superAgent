@@ -7,6 +7,12 @@ import type { MessageKey } from './zh.ts'
 export const en = {
   'app.mark': 'Superagent',
   'app.sub': 'Supervision desk · proactive agents',
+  'app.title': 'Superagent · supervision desk',
+  'time.justNow': 'just now',
+  'time.minute': '1 minute ago',
+  'time.minutes': '{count} minutes ago',
+  'time.hours': '{count} hours ago',
+  'time.days': '{count} days ago',
   'app.nav': 'Main navigation',
   'app.language': 'Language',
 

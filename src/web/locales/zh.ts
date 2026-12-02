@@ -9,6 +9,12 @@
 export const zh = {
   'app.mark': 'Superagent',
   'app.sub': '监督台 · 主动型智能体',
+  'app.title': 'Superagent · 监督台',
+  'time.justNow': '刚刚',
+  'time.minute': '1 分钟前',
+  'time.minutes': '{count} 分钟前',
+  'time.hours': '{count} 小时前',
+  'time.days': '{count} 天前',
   'app.nav': '主导航',
   'app.language': '语言',
 

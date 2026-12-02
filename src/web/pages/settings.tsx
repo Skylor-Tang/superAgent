@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, useQuery } from '../api.ts'
 import type { PageProps } from '../page.ts'
 import { useLocale } from '../locale.tsx'
-import { Btn, Card, CardHead, Chip, Empty, Icon, Segmented, admissionZh, ago, fullTime, text } from '../ui.tsx'
+import { Btn, Card, CardHead, Chip, Empty, Icon, Segmented, admissionZh, ago, fullTime } from '../ui.tsx'
 import type { FieldSpec, SettingsView } from '../types.ts'
 
 type Group = 'policy' | 'eval' | 'executor' | 'sources' | 'history'
@@ -96,7 +96,7 @@ const useSaver = (block: string, revision: number, notify: (text: string, error?
 /* ---------------------------------------------------------------- 规则与策略 */
 
 function PolicyForm({ data, notify, reload }: { data: SettingsView; notify: (text: string, error?: boolean) => void; reload: () => void }) {
-  const { t } = useLocale()
+  const { t, pick } = useLocale()
   const [value, setValue] = useState(() => structuredClone(data.settings.policy))
   const [sourceId, setSourceId] = useState(data.sources[0]?.id ?? '')
   const revision = data.revision
@@ -157,7 +157,7 @@ function PolicyForm({ data, notify, reload }: { data: SettingsView; notify: (tex
         <div className="row wrap">
           <Segmented
             value={sourceId}
-            options={data.sources.map(source => ({ value: source.id, label: text(source.title) }))}
+            options={data.sources.map(source => ({ value: source.id, label: pick(source.title) }))}
             onChange={setSourceId}
           />
         </div>
@@ -350,7 +350,7 @@ function ExecutorForm({ data, notify, reload }: { data: SettingsView; notify: (t
 /* ---------------------------------------------------------------- 来源 */
 
 function SourcesForm({ data, notify, reload }: { data: SettingsView; notify: (text: string, error?: boolean) => void; reload: () => void }) {
-  const { t } = useLocale()
+  const { t, pick } = useLocale()
   const [sourceId, setSourceId] = useState(data.sources[0]?.id ?? '')
   const source = data.sources.find(item => item.id === sourceId)
   const stored = data.settings.sources[sourceId]
@@ -372,12 +372,12 @@ function SourcesForm({ data, notify, reload }: { data: SettingsView; notify: (te
     <Card>
       <CardHead title={t('st.group.sources')} hint={t('st.src.hint')} />
       <div className="card-body stack">
-        <Segmented value={sourceId} options={data.sources.map(item => ({ value: item.id, label: `${text(item.title)} · ${item.id}` }))} onChange={setSourceId} />
+        <Segmented value={sourceId} options={data.sources.map(item => ({ value: item.id, label: `${pick(item.title)} · ${item.id}` }))} onChange={setSourceId} />
         {!source ? <Empty title={t('st.empty.sources')} /> : (
           <>
             <div className="row spread">
               <div>
-                <div style={{ fontWeight: 500 }}>{text(source.title)} <span className="mono faint">{source.kind}</span></div>
+                <div style={{ fontWeight: 500 }}>{pick(source.title)} <span className="mono faint">{source.kind}</span></div>
                 <div className="muted" style={{ fontSize: 12 }}>{t('st.src.note')}</div>
               </div>
               <label className="switch">
@@ -406,9 +406,9 @@ const asLocalized = (value: unknown): { zh: string; en: string } | string | unde
   typeof value === 'string' ? value : (value && typeof value === 'object' ? value as { zh: string; en: string } : undefined)
 
 function FieldEditor({ field, value, onChange }: { field: FieldSpec; value: unknown; onChange: (next: unknown) => void }) {
-  const { t } = useLocale()
-  const label = text(asLocalized(field.label))
-  const hint = text(asLocalized(field.hint))
+  const { t, pick } = useLocale()
+  const label = pick(asLocalized(field.label))
+  const hint = pick(asLocalized(field.hint))
   if (field.type === 'switch') {
     return (
       <div className="field">
@@ -438,11 +438,11 @@ function FieldEditor({ field, value, onChange }: { field: FieldSpec; value: unkn
                     next[index] = { ...row, [column.key]: event.target.checked }
                     onChange(next)
                   }} />
-                  <span className="track" /><span style={{ fontSize: 11.5 }}>{text(asLocalized(column.label))}</span>
+                  <span className="track" /><span style={{ fontSize: 11.5 }}>{pick(asLocalized(column.label))}</span>
                 </label>
               ) : (
-                <input key={column.key} value={String(row[column.key] ?? '')} placeholder={column.placeholder ?? text(asLocalized(column.label))}
-                  aria-label={text(asLocalized(column.label))}
+                <input key={column.key} value={String(row[column.key] ?? '')} placeholder={column.placeholder ?? pick(asLocalized(column.label))}
+                  aria-label={pick(asLocalized(column.label))}
                   onChange={event => {
                     const next = [...rows]
                     next[index] = { ...row, [column.key]: event.target.value }
@@ -486,7 +486,7 @@ function History() {
                 <span className="mono faint" style={{ width: 44 }}>#{row.revision}</span>
                 <Chip tone="line">{row.origin}</Chip>
                 <span style={{ flex: 1 }}>{row.summary}</span>
-                <span className="faint" title={fullTime(row.at)}>{ago(row.at)}</span>
+                <span className="faint" title={fullTime(row.at)}>{ago(row.at, t)}</span>
               </div>
             ))}
           </div>

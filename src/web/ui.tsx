@@ -1,5 +1,7 @@
 /** Shared building blocks: one place for the panel's marks, controls and time formatting. */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import type { Vars } from './locale.tsx'
+import type { MessageKey } from './locales/zh.ts'
 import type { Localized, Stage, TicketRow } from './types.ts'
 
 /* ---------------------------------------------------------------- 图标 */
@@ -195,16 +197,17 @@ export function Chip({ tone, children }: { tone?: 'teal' | 'orange' | 'amber' | 
 const pad = (value: number) => String(value).padStart(2, '0')
 
 /** A short, stable time: the same value in a list and in a detail page. */
-export function ago(iso: string | undefined): string {
+/** How long ago something was, in the reader's language. A date older than a week is shown as a date. */
+export function ago(iso: string | undefined, t: (key: MessageKey, vars?: Vars) => string): string {
   if (!iso) return '—'
   const then = Date.parse(iso)
   const seconds = Math.round((Date.now() - then) / 1000)
   if (!Number.isFinite(seconds)) return '—'
-  if (seconds < 45) return '刚刚'
-  if (seconds < 90) return '1 分钟前'
-  if (seconds < 3600) return `${Math.round(seconds / 60)} 分钟前`
-  if (seconds < 86400) return `${Math.round(seconds / 3600)} 小时前`
-  if (seconds < 86400 * 7) return `${Math.round(seconds / 86400)} 天前`
+  if (seconds < 45) return t('time.justNow')
+  if (seconds < 90) return t('time.minute')
+  if (seconds < 3600) return t('time.minutes', { count: Math.round(seconds / 60) })
+  if (seconds < 86400) return t('time.hours', { count: Math.round(seconds / 3600) })
+  if (seconds < 86400 * 7) return t('time.days', { count: Math.round(seconds / 86400) })
   const date = new Date(then)
   return `${date.getMonth() + 1}/${date.getDate()}`
 }

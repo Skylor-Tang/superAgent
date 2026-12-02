@@ -85,7 +85,7 @@ export function OverviewPage({ go, reload, state }: PageProps) {
                           ?? t('ov.waiting')}
                       </span>
                     </span>
-                    <span className="faint nowrap" style={{ fontSize: 11, paddingTop: 4 }}>{ago(ticket.updatedAt)}</span>
+                    <span className="faint nowrap" style={{ fontSize: 11, paddingTop: 4 }}>{ago(ticket.updatedAt, t)}</span>
                     <Icon name="chevron" size={14} className="faint" />
                   </button>
                 ))}
@@ -111,7 +111,7 @@ export function OverviewPage({ go, reload, state }: PageProps) {
                       </td>
                       <td><StageCell ticket={ticket} /></td>
                       <td><span className="chip line">{strengthLabel(ticket.strength)}</span></td>
-                      <td className="right faint nowrap">{timeAgo(ticket.updatedAt)}</td>
+                      <td className="right faint nowrap">{timeAgo(ticket.updatedAt, t)}</td>
                     </tr>
                   ))}
                 </tbody>

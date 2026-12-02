@@ -26,8 +26,11 @@ export interface Locale {
   setLang(lang: Lang): void
   /** The word for `key` in the current language, with `vars` filled in. */
   t(key: MessageKey, vars?: Vars): string
-  /** The same, but for a `Localized {zh,en}` value the API already sends. */
-  pick(value: { zh: string; en: string }): string
+  /**
+   * A value the API already sends in both languages, such as a Source's title or a settings field's label. A plain
+   * string is returned as it is, and nothing is empty, so a caller does not have to branch.
+   */
+  pick(value: { zh: string; en: string } | string | undefined): string
 }
 
 const initial = (): Lang => {
@@ -47,13 +50,17 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     window.localStorage.setItem(STORAGE_KEY, lang)
     document.documentElement.lang = lang
+    document.title = TABLES[lang]['app.title']
   }, [lang])
 
   const locale: Locale = {
     lang,
     setLang,
     t: (key, vars) => fill(TABLES[lang][key], vars),
-    pick: value => lang === 'en' ? value.en : value.zh,
+    pick: value => {
+      if (value === undefined) return ''
+      return typeof value === 'string' ? value : lang === 'en' ? value.en : value.zh
+    },
   }
   return <LocaleContext.Provider value={locale}>{children}</LocaleContext.Provider>
 }

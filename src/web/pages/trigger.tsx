@@ -118,7 +118,7 @@ export function TriggerPage({ param, go, notify }: PageProps) {
                           <b style={{ color: 'var(--fg-2)' }}>{trigger.actor}</b>
                           {trigger.human ? t('tg.suffix.person') : t('tg.suffix.bot')}
                           {trigger.addressed ? t('tg.suffix.addressed', { how: trigger.addressed }) : ''}
-                          {' · '}{ago(trigger.at)}
+                          {' · '}{ago(trigger.at, t)}
                           <span className="mono" style={{ marginLeft: 8, color: 'var(--fg-faint)' }}>{trigger.id.slice(0, 8)}</span>
                         </div>
                         <div className="text">{trigger.text}</div>

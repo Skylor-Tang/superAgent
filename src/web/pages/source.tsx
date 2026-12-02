@@ -2,12 +2,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, useQuery } from '../api.ts'
 import type { PageProps } from '../page.ts'
-import { ago, Btn, Card, CardHead, Chip, Dot, Empty, Icon, Segmented, ago as timeAgo, fullTime, text } from '../ui.tsx'
+import { ago, Btn, Card, CardHead, Chip, Dot, Empty, Icon, Segmented, ago as timeAgo, fullTime } from '../ui.tsx'
 import type { ForumMessage } from '../types.ts'
 import { useLocale } from '../locale.tsx'
 
 export function SourcePage({ go, notify, param }: PageProps) {
-  const { t } = useLocale()
+  const { t, pick } = useLocale()
   const sources = useQuery(() => api.sources(), [], 4_000)
   const [active, setActive] = useState<string | undefined>(param)
   const instance = sources.data?.instances.find(item => item.id === active) ?? sources.data?.instances[0]
@@ -24,7 +24,7 @@ export function SourcePage({ go, notify, param }: PageProps) {
         {sources.data?.instances.map(item => (
           <Card key={item.id}>
             <CardHead
-              title={<span className="row" style={{ gap: 8 }}>{text(item.title)}<span className="chip line mono">{item.id}</span></span>}
+              title={<span className="row" style={{ gap: 8 }}>{pick(item.title)}<span className="chip line mono">{item.id}</span></span>}
               right={
                 <span className="row" style={{ gap: 8 }}>
                   {item.problem ? <Chip tone="red">{t('src.invalidConfig')}</Chip> : null}
@@ -34,7 +34,7 @@ export function SourcePage({ go, notify, param }: PageProps) {
               }
             />
             <div className="card-body stack">
-              <div className="muted" style={{ fontSize: 12 }}>{text(item.description)}</div>
+              <div className="muted" style={{ fontSize: 12 }}>{pick(item.description)}</div>
               {item.problem ? <div className="tl-note err">{item.problem}</div> : null}
               <div className="grid cols-3" style={{ gap: 10 }}>
                 <Stat label={t('src.stat.received')} value={item.counts.received} />
@@ -46,7 +46,7 @@ export function SourcePage({ go, notify, param }: PageProps) {
                 <span className="row wrap" style={{ gap: 4 }}>
                   {item.scopes.map(scope => (
                     <span key={scope.id} className="chip" title={scope.observed ? t('src.scope.observedHint') : t('src.scope.mentionHint')}>
-                      {text(scope.label)}{scope.observed ? t('src.scope.all') : t('src.scope.mentionOnly')}
+                      {pick(scope.label)}{scope.observed ? t('src.scope.all') : t('src.scope.mentionOnly')}
                     </span>
                   ))}
                 </span>
@@ -94,7 +94,7 @@ export function SourcePage({ go, notify, param }: PageProps) {
                     <td className="truncate" style={{ maxWidth: 360 }}>{receipt.text}</td>
                     <td className="secondary mono">{receipt.source}:{receipt.thread}</td>
                     <td><Chip tone="amber">{receipt.droppedReason ?? 'unknown'}</Chip></td>
-                    <td className="right faint nowrap">{timeAgo(receipt.at)}</td>
+                    <td className="right faint nowrap">{timeAgo(receipt.at, t)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -120,7 +120,7 @@ function Stat({ label, value }: { label: string; value: number }) {
  * answer comes back through the same Channel, not through this component.
  */
 function Conversation({ sourceId, notify }: { sourceId: string; notify: (text: string, error?: boolean) => void }) {
-  const { t } = useLocale()
+  const { t, pick } = useLocale()
   const [room, setRoom] = useState<string>()
   const [topic, setTopic] = useState<string | undefined>()
   const [draft, setDraft] = useState('')
@@ -173,7 +173,7 @@ function Conversation({ sourceId, notify }: { sourceId: string; notify: (text: s
         right={
           <Segmented
             value={current ?? ''}
-            options={rooms.map(scope => ({ value: scope.id, label: `${text(scope.label)}${scope.observed ? t('src.scope.all') : ''}` }))}
+            options={rooms.map(scope => ({ value: scope.id, label: `${pick(scope.label)}${scope.observed ? t('src.scope.all') : ''}` }))}
             onChange={value => setRoom(value)}
           />
         }
@@ -242,7 +242,7 @@ function Conversation({ sourceId, notify }: { sourceId: string; notify: (text: s
 }
 
 function Message({ message }: { message: ForumMessage }) {
-  const { t } = useLocale()
+  const { t, pick } = useLocale()
   const agent = !message.human
   const initials = (message.actorName ?? message.actor).slice(0, 2).toUpperCase()
   return (

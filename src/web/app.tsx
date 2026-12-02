@@ -136,7 +136,7 @@ export function App() {
                     {search.data.tickets.map(ticket => (
                       <button type="button" key={ticket.id} onClick={() => go('execution', ticket.id)}>
                         <div>{ticket.title}</div>
-                        <div className="sub mono">{ticket.id.slice(0, 10)} · {ago(ticket.updatedAt)}</div>
+                        <div className="sub mono">{ticket.id.slice(0, 10)} · {ago(ticket.updatedAt, t)}</div>
                       </button>
                     ))}
                   </>
@@ -158,7 +158,7 @@ export function App() {
                     {search.data.triggers.map(trigger => (
                       <button type="button" key={trigger.id} onClick={() => go('trigger', trigger.threadKey)}>
                         <div className="truncate">{trigger.text}</div>
-                        <div className="sub">{trigger.actor} · {ago(trigger.at)}</div>
+                        <div className="sub">{trigger.actor} · {ago(trigger.at, t)}</div>
                       </button>
                     ))}
                   </>

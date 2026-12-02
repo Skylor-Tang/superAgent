@@ -135,7 +135,7 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
                         </button>
                       ) : <span className="faint">—</span>}
                     </td>
-                    <td className="right faint nowrap">{ago(ticket.updatedAt)}</td>
+                    <td className="right faint nowrap">{ago(ticket.updatedAt, t)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -172,7 +172,7 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
                     </Chip></td>
                     <td className="secondary">{ticket.ended?.by === 'human' ? t('ex.by.human') : t('ex.by.executor')}</td>
                     <td className="secondary">{ticket.report ? (reportLabel[ticket.report.state] ?? ticket.report.state) : '—'}</td>
-                    <td className="right faint nowrap">{ago(ticket.ended?.at)}</td>
+                    <td className="right faint nowrap">{ago(ticket.ended?.at, t)}</td>
                   </tr>
                 ))}
               </tbody>
