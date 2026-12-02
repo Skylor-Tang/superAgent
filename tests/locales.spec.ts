@@ -14,7 +14,6 @@ import { zh } from '../src/web/locales/zh.ts'
 
 /** Panel files that still hold Chinese copy. Deleting a line is how a page moves out of this list. */
 const NOT_YET_MIGRATED = [
-  'pages/eval.tsx',
   'pages/execution.tsx',
   'pages/settings.tsx',
   'pages/source.tsx',
