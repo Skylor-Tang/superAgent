@@ -119,11 +119,10 @@ const commands: Record<string, () => Promise<void>> = {
   async health() {
     const rows = await call('GET', '/api/health') as
       { id: string; owner: string; state: string; failures: number; message?: string; at?: string }[]
-    out(rows, (value: { id: string; owner: string; state: string; failures: number; message?: string; at?: string }[]) =>
-      value.length
-        ? value.map(row => `${row.state === 'ok' ? 'ok  ' : 'FAIL'} ${fit(row.id, 16)} ${fit(row.owner, 22)} ` +
-          `${row.failures ? `x${row.failures} ` : ''}${row.message ?? ''}`).join('\n')
-        : 'nothing reported')
+    type Row = typeof rows[number]
+    const line = (row: Row): string => `${row.state === 'ok' ? 'ok  ' : 'FAIL'} ${fit(row.id, 16)} ${fit(row.owner, 22)} ` +
+      `${row.failures ? `x${row.failures} ` : ''}${row.message ?? ''}`
+    out(rows, (value: Row[]) => value.length ? value.map(line).join('\n') : 'nothing reported')
   },
 
   async tickets() {
@@ -143,14 +142,20 @@ const commands: Record<string, () => Promise<void>> = {
         `mandate   ${value.mandate.strength}  scope: ${value.mandate.scope}`,
         `rules     ${value.mandate.basis.rules?.join(', ') || '(none)'}   via ${value.mandate.basis.via ?? '?'}`,
         `report    ${value.report ? `${value.report.state} — ${value.report.summary}` : '(none)'}`,
-        ...value.question ? [`question  ${value.question}`] : [],
-        ...value.assignments?.length
-          ? ['assignments', ...value.assignments.map(item =>
-            `  ${fit(item.state, 9)} ${fit(item.startedAt ?? '', 24)} ${fit(item.endedAt ?? 'running', 24)} ${item.report?.summary ?? ''}`)] : [],
-        ...value.inputs?.length
-          ? ['inputs', ...value.inputs.map(item =>
-            `  ${fit(item.kind, 14)} ${fit(item.at, 24)} ${item.undelivered ? 'undelivered ' : ''}${(item.text ?? '').slice(0, 90)}`)] : [],
       ]
+      if (value.question) lines.push(`question  ${value.question}`)
+      if (value.assignments?.length) {
+        lines.push('assignments')
+        for (const item of value.assignments) {
+          lines.push(`  ${fit(item.state, 9)} ${fit(item.startedAt ?? '', 24)} ${fit(item.endedAt ?? 'running', 24)} ${item.report?.summary ?? ''}`)
+        }
+      }
+      if (value.inputs?.length) {
+        lines.push('inputs')
+        for (const item of value.inputs) {
+          lines.push(`  ${fit(item.kind, 14)} ${fit(item.at, 24)} ${item.undelivered ? 'undelivered ' : ''}${(item.text ?? '').slice(0, 90)}`)
+        }
+      }
       return lines.join('\n')
     })
   },

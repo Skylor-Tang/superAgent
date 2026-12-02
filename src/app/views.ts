@@ -364,6 +364,7 @@ export function createViews(runtime: Runtime) {
           text: origin?.text ?? '',
           actor: origin?.actor.id ?? '',
           source: origin?.source ?? '',
+          at: origin?.at ?? ticket.createdAt,
           thread: origin?.threads[0] ? threadKey(origin.threads[0]) : undefined,
         },
         decision: decision ? decisionRow(decision) : undefined,

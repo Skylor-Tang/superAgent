@@ -190,7 +190,7 @@ export interface TicketDetail extends TicketRow {
     basis: { via: string; rules?: string[]; cell?: string; addressed?: string; sender?: string; row?: string; scope?: Record<string, unknown> }
   }
   channels: { source: string; thread: string; address: Record<string, string> }[]
-  origin: { triggerId: string; text: string; actor: string; source: string; thread?: string }
+  origin: { triggerId: string; text: string; actor: string; source: string; at: string; thread?: string }
   decision?: DecisionRow
   execution?: { name: string; directory: string; assignment: string }
   assignments: {

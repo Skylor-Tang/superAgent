@@ -1,5 +1,5 @@
 /** 执行：工单的阶段、授权与动作。一个工单的全部事实在这一页读得完。 */
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { api, useQuery } from '../api.ts'
 import type { PageProps } from '../page.ts'
 import { ago, Btn, Card, CardHead, Chip, Confirm, Drawer, Empty, Icon, Load, Metric, Prose, Segmented, StageCell,
@@ -222,11 +222,82 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
   )
 }
 
+/** One fact in a Ticket's story: when it happened, what it was, and what it said. */
+interface Step { at: string; kind?: string; who: ReactNode; text?: string; extras?: ReactNode }
+
+/**
+ * A Ticket's story, from its Trigger to its end, in the order it happened.
+ *
+ * Every fact is one the store already holds: the Trigger it came from, the Decision that accepted it, each Assignment's
+ * start and end and report, every Input with how far it got, and why the Ticket ended. Nothing here is inferred.
+ */
+function storyOf(ticket: TicketDetail): Step[] {
+  const story: Step[] = [{
+    at: ticket.origin.at, kind: 'trigger',
+    who: <>触发 · <b style={{ color: 'var(--fg-2)' }}>{ticket.origin.actor}</b>@{ticket.origin.source}
+      {ticket.origin.thread ? ` · ${ticket.origin.thread}` : ''}</>,
+    text: ticket.origin.text,
+  }]
+  if (ticket.decision) {
+    const decision = ticket.decision
+    story.push({
+      at: decision.at, kind: decision.kind,
+      who: <>决定 · {decisionLabel[decision.kind] ?? decision.kind}
+        {decision.rules.length ? ` · 命中规则 ${decision.rules.join('、')}` : ''}</>,
+      text: reasonZh(decision),
+    })
+  }
+  for (const assignment of ticket.assignments.slice().reverse()) {
+    story.push({ at: assignment.createdAt, kind: 'assignment', who: '派工 · 创建' })
+    if (assignment.startedAt) story.push({ at: assignment.startedAt, kind: 'assignment', who: 'worker 开始这一轮' })
+    if (assignment.report) {
+      story.push({
+        at: assignment.report.at, kind: `report-${assignment.report.state}`,
+        who: `报告 · ${reportLabel[assignment.report.state] ?? assignment.report.state}`,
+        text: assignment.report.summary,
+      })
+    }
+    if (assignment.endedAt) {
+      story.push({ at: assignment.endedAt, kind: 'assignment', who: `本轮结束${assignment.endedReason ? ` · ${assignment.endedReason}` : ''}` })
+    }
+  }
+  for (const input of ticket.inputs) {
+    story.push({
+      at: input.at, kind: 'input',
+      who: <>输入 · {labelForInput(input.kind)}{input.human ? ' · 人' : ''}{input.context ? ' · 仅上下文' : ''}
+        {input.undelivered ? ' · 待投递' : ''}{input.readAt === null ? ' · 已投递未读' : ''}{input.readAt ? ' · 已读' : ''}</>,
+      text: input.text,
+      extras: (
+        <>
+          {input.note ? <div className="tl-note">路由备注：{input.note}</div> : null}
+          {input.kind === 'policy-changed' ? (
+            <div className="tl-note warn">
+              策略从 {(input.from ?? '').slice(0, 6)} 变为 {(input.to ?? '').slice(0, 6)}
+              {input.effect?.rules?.length ? `：规则${input.effect.rules.map(rule => `${rule.name}(${rule.change === 'disabled' ? '已停用' : '已修改'})`).join('、')}` : ''}
+              {input.effect?.proactive === false ? '；推断类工作不再被接单' : ''}
+              {input.effect?.requesterAllowed === false ? '；发起人已无权限' : ''}
+            </div>
+          ) : null}
+        </>
+      ),
+    })
+  }
+  if (ticket.ended) {
+    story.push({
+      at: ticket.ended.at, kind: `end-${ticket.ended.outcome}`,
+      who: `结束 · ${outcomeLabel[ticket.ended.outcome] ?? ticket.ended.outcome} · 由${ticket.ended.by === 'human' ? '人' : '执行器'}`,
+      text: ticket.ended.reason,
+    })
+  }
+  return story.sort((a, b) => a.at.localeCompare(b.at))
+}
+
 function TicketDetailView({ ticket, notify, onChanged }: {
   ticket: TicketDetail; notify: (text: string, error?: boolean) => void; onChanged: () => void
 }) {
   const [note, setNote] = useState('')
   const report = ticket.assignments.find(assignment => assignment.report)?.report
+  const story = storyOf(ticket)
   const actSlot = async (thread: string) => {
     try { await api.closeThread(thread, 'closed'); notify('线程已关闭'); onChanged() } catch (error) { notify(String(error), true) }
   }
@@ -270,14 +341,6 @@ function TicketDetailView({ ticket, notify, onChanged }: {
         ) : null}
       </div>
 
-      {ticket.ended ? (
-        <div className="tl-note">
-          结束：{outcomeLabel[ticket.ended.outcome] ?? ticket.ended.outcome}
-          {ticket.ended.reason ? ` · ${ticket.ended.reason}` : ''}
-          {' · '}由{ticket.ended.by === 'human' ? '人' : '执行器'}结束于 {fullTime(ticket.ended.at)}
-        </div>
-      ) : null}
-
       {ticket.follows.length ? (
         <>
           <div className="section-title"><h3>跟随的线程</h3><span className="hint">相当于它的结果（验收话题 / PR）</span></div>
@@ -300,34 +363,19 @@ function TicketDetailView({ ticket, notify, onChanged }: {
         </>
       ) : null}
 
-      <div className="section-title"><h3>输入</h3><span className="hint">到达这个工单的一切，按时间倒序</span></div>
+      <div className="section-title"><h3>来龙去脉</h3><span className="hint">触发 → 决定 → 派工 → 报告 → 结束，按时间</span></div>
       <div className="timeline">
-        {ticket.inputs.length ? ticket.inputs.map(input => (
-          <div key={input.id} className="tl-row">
-            <div className="tl-gutter">{clockTime(input.at)}</div>
+        {story.length ? story.map((step, index) => (
+          <div key={`${step.at}-${index}`} className={`tl-row ${step.kind ? `kind-${step.kind}` : ''}`}>
+            <div className="tl-gutter">{clockTime(step.at)}</div>
             <div className="tl-line" />
             <div className="tl-body" style={{ paddingBottom: 10 }}>
-              <div className="who">
-                {labelForInput(input.kind)}
-                {input.human ? ' · 人' : ''}
-                {input.context ? ' · 仅上下文' : ''}
-                {input.undelivered ? ' · 待投递' : ''}
-                {input.readAt === null ? ' · 已投递未读' : ''}
-                {input.readAt ? ' · 已读' : ''}
-              </div>
-              {input.text ? <div className="text">{input.text}</div> : null}
-              {input.note ? <div className="tl-note">路由备注：{input.note}</div> : null}
-              {input.kind === 'policy-changed' ? (
-                <div className="tl-note warn">
-                  策略从 {(input.from ?? '').slice(0, 6)} 变为 {(input.to ?? '').slice(0, 6)}
-                  {input.effect?.rules?.length ? `：规则${input.effect.rules.map(rule => `${rule.name}(${rule.change === 'disabled' ? '已停用' : '已修改'})`).join('、')}` : ''}
-                  {input.effect?.proactive === false ? '；推断类工作不再被接单' : ''}
-                  {input.effect?.requesterAllowed === false ? '；发起人已无权限' : ''}
-                </div>
-              ) : null}
+              <div className="who">{step.who}</div>
+              {step.text ? <div className="text">{step.text}</div> : null}
+              {step.extras}
             </div>
           </div>
-        )) : <Empty title="还没有输入" />}
+        )) : <Empty title="还没有发生什么" />}
       </div>
 
       <div className="section-title"><h3>派工与报告</h3><span className="hint">一个工单先后可以有多次派工</span></div>
