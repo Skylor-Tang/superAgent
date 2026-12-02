@@ -21,6 +21,7 @@ import { LocalExecutor, ticketName } from './executor.ts'
 import { MasterAssessor, heuristicJudge, llmConfigFromEnv, llmJudge, type Judge } from './assessor.ts'
 import { Router } from './router.ts'
 import { loadPrompts, recordPromptLoad, type PromptState } from './prompts.ts'
+import { resolveEndpoint } from './llm.ts'
 import { Passes } from './passes.ts'
 import { forumSource, forumThreadId } from './sources/forum.ts'
 import { githubSource } from './sources/github.ts'
@@ -52,7 +53,8 @@ export class Runtime {
   readonly router: Router
   readonly passes: Passes
   readonly engine: Engine
-  readonly judge: Judge
+  /** A judge a test pins, so the pipeline stays deterministic whatever the settings say. */
+  private readonly judgeOverride?: Judge
   /** The prompt files this process reads, and where each came from. */
   readonly prompts: PromptState
   /** The last events the Engine emitted, for the panel's activity strip. Bounded, and lost on restart by design. */
@@ -74,10 +76,9 @@ export class Runtime {
     this.settings = new Settings(this.store, this.registry, this.health)
     settingsRef = this.settings
 
-    const env = llmConfigFromEnv()
     // The judge reads files, so the words it reads are loaded and recorded before it can answer anything.
     this.prompts = this.loadPrompts(options.promptsDir)
-    this.judge = options.judge ?? (env ? llmJudge(env, { prompts: () => this.prompts.texts }) : heuristicJudge)
+    this.judgeOverride = options.judge
     this.outbox = new Outbox(this.store, this.registry, this.health, this.effects)
     this.executor = new LocalExecutor({
       store: this.store, effects: this.effects, engine: () => this.engine, settings: () => this.settings.current(),
@@ -245,9 +246,31 @@ export class Runtime {
   settingsView(): AppSettings { return this.settings.current() }
 
   /** Which judge answers, said plainly so the panel does not imply a model is thinking when it is not. */
+  /**
+   * The judge in force right now.
+   *
+   * Read per call rather than fixed at start, because the endpoint can change while the process runs: a setting that names
+   * a key and a model wins, the environment is the fallback, and with neither the built-in heuristic answers.
+   */
+  get judge(): Judge {
+    if (this.judgeOverride) return this.judgeOverride
+    const resolved = this.judgeEndpoint()
+    return resolved ? llmJudge(resolved.config, { prompts: () => this.prompts.texts }) : heuristicJudge
+  }
+
+  /** Which endpoint the judge would use, and whether the panel or the environment supplied it. */
+  private judgeEndpoint(): ReturnType<typeof resolveEndpoint> {
+    return resolveEndpoint(this.settings.current().llm.judge, llmConfigFromEnv())
+  }
+
   judgeLabel(): { name: string; detail: string } {
-    return this.judge.name === 'llm'
-      ? { name: 'llm', detail: this.judge.model ?? 'model' }
-      : { name: 'heuristic', detail: '本地启发式判定（未配置模型）' }
+    if (this.judgeOverride) {
+      return this.judgeOverride.name === 'llm'
+        ? { name: 'llm', detail: this.judgeOverride.model ?? 'model' }
+        : { name: 'heuristic', detail: '本地启发式判定（未配置模型）' }
+    }
+    const resolved = this.judgeEndpoint()
+    if (!resolved) return { name: 'heuristic', detail: '本地启发式判定（未配置模型）' }
+    return { name: 'llm', detail: `${resolved.config.model} · ${resolved.from === 'panel' ? '看板配置' : '环境变量'}` }
   }
 }

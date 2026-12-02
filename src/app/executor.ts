@@ -17,6 +17,7 @@ import type { EngineForExecutor } from '../core/engine.ts'
 import type { Settings } from './policy.ts'
 import type { Store } from './store.ts'
 import { Later, type Effects } from './effects.ts'
+import { workerEnv } from './llm.ts'
 import type { HealthBoard } from './health.ts'
 import { reasonText } from '../core/reasons.ts'
 
@@ -199,6 +200,8 @@ export class LocalExecutor implements Executor {
             // An existing setting wins, which is how a deployment points workers at one repository.
             DSH_SUPERAGENT_ROOT: process.env.DSH_SUPERAGENT_ROOT ?? process.cwd(),
             INPUT: lastText,
+            // The worker endpoint from the panel reaches the agent process here; an empty field leaves the inherited value.
+            ...workerEnv(settings.llm.worker),
           }, controller.signal)
         : { code: 0, stdout: '', stderr: '' }
       if (controller.signal.aborted) return

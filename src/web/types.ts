@@ -1,4 +1,7 @@
 /** The shapes the panel reads from the management API, mirroring `src/app/views.ts` and `src/app/http.ts`. */
+import type { LlmEndpointView } from '../app/llm.ts'
+
+export type { LlmEndpointView }
 
 export type Localized = { zh: string; en: string } | string
 
@@ -217,6 +220,8 @@ export interface SettingsView {
     policy: { rules: { id: string; name: string; enabled: boolean; instruction: string }[]; sources: Record<string, { allowed: { id: string; name?: string }[]; bots?: { id: string; name?: string }[]; admission: Record<string, Record<string, string>> }> }
     eval: { mode: 'off' | 'observe' | 'auto'; timeoutSeconds: number }
     executor: { maxWorkers: number; directory: string; prepare: string; workerCommand: string }
+    /** The keys never reach the browser: only whether one is set, and its last characters. */
+    llm: { judge: LlmEndpointView; worker: LlmEndpointView }
     sources: Record<string, { enabled: boolean; config: Record<string, unknown> }>
   }
   blocks: { block: string; label: Localized; revision: number }[]

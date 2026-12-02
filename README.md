@@ -96,18 +96,47 @@ docs/              核心思想解读、复现对照、截图
 DESIGN.md          面板的设计变量与规则
 ```
 
-## 接一个真实的 worker
+## AI 接口：在面板里设置
 
-`bin/worker-agent` 就是 `workerCommand` 的协议实现：执行器给它三个环境变量（`DSH_SUPERAGENT_TICKET`、
-`DSH_SUPERAGENT_DIR`、`INPUT`），它的 stdout 成为报告摘要，非零退出记 `failed`。
+**设置 → AI 接口**，研判者与 worker 各一套（地址 / 模型 / 密钥），保存**立即生效，不用重启**。
+
+| 字段 | 说明 |
+| --- | --- |
+| API 地址 | OpenAI 兼容的 base，如 `https://api.deepseek.com/v1`；留空则回退环境变量，再回退 OpenAI |
+| 模型 | 如 `deepseek-chat`；**填了密钥就必须填模型**，否则这一端被忽略 |
+| API 密钥 | 只写不读：保存后面板拿不到它，留空＝不改，点「清除密钥」＝下一个保存移除 |
+
+优先级就一条：**面板里同时有密钥和模型时用面板，否则用环境变量，两者都没有就用内置启发式**。
+页面底部会直接写「当前研判：llm · deepseek-chat · 看板配置」，看得出是不是生效了。
+
+密钥不会出现在两个地方，这是有测试保障的：面板的 `GET /api/settings` 只返回 `hasKey` 与末四位，
+**设置历史表里存的也是脱敏后的 JSON**。所以密钥只存在状态目录的 SQLite 里（明文，按本地单用户设计取舍）。
+
+环境变量仍然可用，适合 CI 或不想把密钥交给面板的场景：
 
 ```bash
 export SUPERAGENT_LLM_API_KEY=...            # 或 DEEPSEEK_API_KEY / OPENAI_API_KEY
 export SUPERAGENT_LLM_BASE_URL=https://api.deepseek.com/v1   # 可选，默认按 key 推断
 export SUPERAGENT_LLM_MODEL=deepseek-chat                     # 可选
+```
+
+## 接一个真实的 worker
+
+`bin/worker-agent` 就是 `workerCommand` 的协议实现：执行器给它环境变量（`DSH_SUPERAGENT_TICKET`、
+`DSH_SUPERAGENT_DIR`、`DSH_SUPERAGENT_ROOT`、`INPUT`，以及上一条面板设置的 `SUPERAGENT_LLM_*`），
+它的 stdout 成为报告摘要，非零退出记 `failed`。
+
+```bash
 export DSH_SUPERAGENT_ROOT=/path/to/your/repo                 # worker 可以改动的仓库，默认当前目录
 npm start
 # 设置 → 执行：Worker 命令 = /绝对路径/bin/worker-agent
+# 设置 → AI 接口 → Worker：模型与密钥
+```
+
+worker 想用比研判更强的模型时，在执行里覆盖即可（执行器是 `sh -c`）：
+
+```bash
+SUPERAGENT_LLM_MODEL=deepseek-reasoner /绝对路径/bin/worker-agent
 ```
 
 它在一轮里最多做 8 步：读 → 改 → 自己验证 → 用一段话汇报改了什么。所有工具都锁在 `DSH_SUPERAGENT_ROOT` 里，

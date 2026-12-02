@@ -7,6 +7,7 @@
 import { DEFAULTS, policyEffects, policyVersion, validateBlock,
   type Settings as AppSettings, type SettingsBlock, type SettingsOrigin } from './policy.ts'
 import type { Store, SettingsVersion } from './store.ts'
+import { redactLlm, type LlmEndpoint, type LlmSettings } from './llm.ts'
 import type { EngineForSettings } from '../core/engine.ts'
 import type { SourceRegistry } from './registry.ts'
 import type { HealthBoard } from './health.ts'
@@ -53,7 +54,8 @@ export class Settings {
       sources[id] = { enabled: stored.enabled ?? true, config: stored.config ?? {} }
     }
     const paused = read<boolean>('pause', DEFAULTS.paused)
-    return { paused, sources, policy, eval: evalBlock, executor }
+    const llm = read<LlmSettings>('llm', DEFAULTS.llm)
+    return { paused, sources, policy, eval: evalBlock, executor, llm }
   }
 
   version(): string { return policyVersion(this.current()) }
@@ -67,11 +69,15 @@ export class Settings {
    */
   save(block: SettingsBlock, value: unknown, revision: number, origin: SettingsOrigin): { revision: number; settings: AppSettings } {
     if (revision !== this.revision()) throw new RevisionConflict(revision)
-    const result = validateBlock(block, value)
+    // The panel never receives a key, so a save that omits one is saying "keep it", and `null` is how it says "remove it".
+    const prepared = block === 'llm' ? this.mergeLlm(value) : value
+    const result = validateBlock(block, prepared)
     if (!result.ok) throw new Error(result.errors.join('; '))
     const before = this.current()
     const beforeVersion = policyVersion(before)
-    const next = this.store.settingsSave(block, JSON.stringify(value), new Date().toISOString(), origin, `${block} saved`, value)
+    // The history is read by the panel, so a key must never be written into it.
+    const recorded = block === 'llm' ? JSON.stringify(redactLlm(prepared as LlmSettings)) : JSON.stringify(prepared)
+    const next = this.store.settingsSave(block, recorded, new Date().toISOString(), origin, `${block} saved`, prepared)
     const settings = this.current()
     const afterVersion = policyVersion(settings)
     if (beforeVersion !== afterVersion && this.engine) {
@@ -89,6 +95,29 @@ export class Settings {
       paused ? 'processing paused' : 'processing resumed', paused)
     this.health.ok('settings', paused ? 'paused' : 'running')
     return revision
+  }
+
+  /**
+   * Fill in the parts of an `llm` save the panel could not send: the key it was never given stays, unless the save says
+   * `null`, which is how a person removes a key they can no longer see.
+   */
+  private mergeLlm(value: unknown): LlmSettings {
+    const current = this.current().llm
+    const merge = (name: 'judge' | 'worker', raw: unknown): LlmEndpoint => {
+      const stored = current[name]
+      if (!raw || typeof raw !== 'object') return { ...stored }
+      const part = raw as Partial<LlmEndpoint> & { apiKey?: string | null }
+      const apiKey = part.apiKey === null
+        ? ''
+        : typeof part.apiKey === 'string' && part.apiKey.trim() ? part.apiKey.trim() : stored.apiKey
+      return {
+        baseUrl: typeof part.baseUrl === 'string' ? part.baseUrl.trim() : stored.baseUrl,
+        model: typeof part.model === 'string' ? part.model.trim() : stored.model,
+        apiKey,
+      }
+    }
+    const parts = (value ?? {}) as Record<string, unknown>
+    return { judge: merge('judge', parts.judge), worker: merge('worker', parts.worker) }
   }
 
   /** Whether a save changes which accounts or repositories setup reads; the runtime restarts when it does. */

@@ -8,14 +8,17 @@ import { api, useQuery } from '../api.ts'
 import type { PageProps } from '../page.ts'
 import { useLocale } from '../locale.tsx'
 import { Btn, Card, CardHead, Chip, Empty, Icon, Segmented, admissionZh, ago, fullTime } from '../ui.tsx'
-import type { FieldSpec, SettingsView } from '../types.ts'
+import type { FieldSpec, LlmEndpointView, SettingsView } from '../types.ts'
+import type { MessageKey } from '../locales/zh.ts'
 
-type Group = 'policy' | 'eval' | 'executor' | 'sources' | 'history'
+type Group = 'policy' | 'eval' | 'executor' | 'sources' | 'llm' | 'history'
 
-const GROUPS: { value: Group; label: string; hint: string }[] = [
+/** The sections, in the order a person sets the system up: what may be done, how it is judged, and by which model. */
+const GROUPS: { value: Group; label: MessageKey; hint: MessageKey }[] = [
   { value: 'policy', label: 'st.group.policy', hint: 'st.group.policy.hint' },
   { value: 'eval', label: 'st.group.eval', hint: 'st.group.eval.hint' },
   { value: 'executor', label: 'st.group.executor', hint: 'st.group.executor.hint' },
+  { value: 'llm', label: 'st.group.llm', hint: 'st.group.llm.hint' },
   { value: 'sources', label: 'st.group.sources', hint: 'st.group.sources.hint' },
   { value: 'history', label: 'st.group.history', hint: 'st.group.history.hint' },
 ]
@@ -36,8 +39,8 @@ export function SettingsPage({ notify }: PageProps) {
               {GROUPS.map(item => (
                 <button key={item.value} className={`list-row ${group === item.value ? 'selected' : ''}`} onClick={() => setGroup(item.value)}>
                   <span className="grow">
-                    <span className="title">{item.label}</span>
-                    <span className="sub">{item.hint}</span>
+                    <span className="title">{t(item.label)}</span>
+                    <span className="sub">{t(item.hint)}</span>
                   </span>
                   <Icon name="chevron" size={14} className="faint" />
                 </button>
@@ -56,6 +59,7 @@ export function SettingsPage({ notify }: PageProps) {
           {data && group === 'policy' ? <PolicyForm data={data} notify={notify} reload={view.reload} /> : null}
           {data && group === 'eval' ? <EvalForm data={data} notify={notify} reload={view.reload} /> : null}
           {data && group === 'executor' ? <ExecutorForm data={data} notify={notify} reload={view.reload} /> : null}
+          {data && group === 'llm' ? <LlmForm data={data} notify={notify} reload={view.reload} /> : null}
           {data && group === 'sources' ? <SourcesForm data={data} notify={notify} reload={view.reload} /> : null}
           {data && group === 'history' ? <History /> : null}
         </div>
@@ -471,6 +475,73 @@ function FieldEditor({ field, value, onChange }: { field: FieldSpec; value: unkn
 }
 
 /* ---------------------------------------------------------------- 历史 */
+
+/* ---------------------------------------------------------------- AI 接口 */
+
+interface EndpointDraft { baseUrl: string; model: string; apiKey: string | null }
+
+/** A stored endpoint as a form value. The key never arrives, so the draft starts empty and empty means "keep it". */
+const draftOf = (view: LlmEndpointView): EndpointDraft => ({ baseUrl: view.baseUrl, model: view.model, apiKey: '' })
+
+function LlmForm({ data, notify, reload }: { data: SettingsView; notify: (text: string, error?: boolean) => void; reload: () => void }) {
+  const { t } = useLocale()
+  const stored = { judge: draftOf(data.settings.llm.judge), worker: draftOf(data.settings.llm.worker) }
+  const [value, setValue] = useState(stored)
+  const save = useSaver('llm', data.revision, notify, reload)
+  const dirty = JSON.stringify(value) !== JSON.stringify(stored)
+
+  const patch = (name: 'judge' | 'worker', part: Partial<EndpointDraft>): void => {
+    setValue(current => name === 'judge'
+      ? { ...current, judge: { ...current.judge, ...part } }
+      : { ...current, worker: { ...current.worker, ...part } })
+  }
+
+  const fields = (name: 'judge' | 'worker', label: MessageKey, hint: MessageKey, view: LlmEndpointView) => (
+    <div className="stack" style={{ gap: 10 }}>
+      <div className="section-title"><h3>{t(label)}</h3><span className="hint">{t(hint)}</span></div>
+      <div className="field" style={{ maxWidth: 460 }}>
+        <label htmlFor={`llm-${name}-url`}>{t('llm.baseUrl')}</label>
+        <input id={`llm-${name}-url`} value={value[name].baseUrl} placeholder="https://api.deepseek.com/v1"
+          onChange={event => patch(name, { baseUrl: event.target.value })} />
+        <div className="hint">{t('llm.baseUrl.hint')}</div>
+      </div>
+      <div className="field" style={{ maxWidth: 260 }}>
+        <label htmlFor={`llm-${name}-model`}>{t('llm.model')}</label>
+        <input id={`llm-${name}-model`} value={value[name].model} placeholder="deepseek-chat"
+          onChange={event => patch(name, { model: event.target.value })} />
+        <div className="hint">{t('llm.model.hint')}</div>
+      </div>
+      <div className="field" style={{ maxWidth: 460 }}>
+        <label htmlFor={`llm-${name}-key`}>{t('llm.key')}</label>
+        <input id={`llm-${name}-key`} type="password" value={value[name].apiKey ?? ''} autoComplete="off"
+          placeholder={value[name].apiKey === null ? t('llm.key.willClear')
+            : view.hasKey ? t('llm.key.saved', { hint: view.keyHint }) : t('llm.key.empty')}
+          onChange={event => patch(name, { apiKey: event.target.value })} />
+        <div className="row" style={{ gap: 6 }}>
+          <Btn size="sm" variant="ghost" disabled={!view.hasKey || value[name].apiKey === null}
+            onClick={() => patch(name, { apiKey: null })}>{t('llm.key.clear')}</Btn>
+          <span className="hint">{t('llm.needsModel')}</span>
+        </div>
+      </div>
+    </div>
+  )
+
+  return (
+    <Card>
+      <CardHead title={t('st.group.llm')} hint={t('st.group.llm.hint')} />
+      <div className="card-body stack">
+        <div className="tl-note">{t('llm.status', { name: data.judge.name, detail: data.judge.detail })}</div>
+        {fields('judge', 'llm.judge', 'llm.judge.hint', data.settings.llm.judge)}
+        <div className="sep" />
+        {fields('worker', 'llm.worker', 'llm.worker.hint', data.settings.llm.worker)}
+        <div className="hint">{t('llm.workerNote')}</div>
+        <div className="tl-note warn">{t('llm.fallback')}</div>
+      </div>
+      <SaveBar dirty={dirty} note={t('st.save.llm.note')} busy={false}
+        onReset={() => setValue(stored)} onSave={() => void save(value)} />
+    </Card>
+  )
+}
 
 function History() {
   const { t } = useLocale()

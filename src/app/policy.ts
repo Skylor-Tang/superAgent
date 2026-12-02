@@ -7,6 +7,7 @@
 import { createHash } from 'node:crypto'
 import { ADMISSION_DEFAULTS, ADMISSION_OPTIONS, type Admission, type AdmissionCell, type AdmissionRow } from './admission.ts'
 import { LIMITS } from './limits.ts'
+import { EMPTY_LLM, type LlmEndpoint, type LlmSettings } from './llm.ts'
 import { key } from '../core/ids.ts'
 import type { AcceptMode, Mandate, Strength, Thread, Ticket, Trigger, ActorRef } from '../core/model.ts'
 import type { AssessmentOutcome, GateResult, Policy, ScopeResult, SourceScope } from '../core/ports.ts'
@@ -23,8 +24,10 @@ export interface Settings {
   policy: { rules: Rule[]; sources: Record<string, SourcePolicyPart> }
   eval: { mode: AcceptMode; timeoutSeconds: number }
   executor: { maxWorkers: number; directory: string; prepare: string; workerCommand: string }
+  /** Where the judge and the worker call a model; empty fields fall back to the environment. */
+  llm: LlmSettings
 }
-export type SettingsBlock = 'policy' | 'eval' | 'executor' | 'pause' | 'prompts' | `source:${string}`
+export type SettingsBlock = 'policy' | 'eval' | 'executor' | 'pause' | 'prompts' | 'llm' | `source:${string}`
 export type SettingsOrigin = 'panel' | 'tool' | 'sync' | 'prompts'
 
 /**
@@ -59,6 +62,7 @@ export const DEFAULTS: Settings = {
   policy: { rules: DEFAULT_RULES, sources: {} },
   eval: { mode: 'observe', timeoutSeconds: 120 },
   executor: { maxWorkers: 3, directory: '', prepare: '', workerCommand: '' },
+  llm: EMPTY_LLM,
 }
 
 export interface ValidationResult { ok: boolean; errors: string[] }
@@ -150,6 +154,20 @@ export function validateBlock(block: SettingsBlock, value: unknown): ValidationR
     for (const field of ['prepare', 'workerCommand'] as const) {
       if (typeof value[field] !== 'string') fail(`executor.${field} must be a string`)
       else if (String(value[field]).length > 2000) fail(`executor.${field} is too long`)
+    }
+    return { ok: !errors.length, errors }
+  }
+  if (block === 'llm') {
+    for (const name of ['judge', 'worker'] as const) {
+      const part = value[name]
+      if (!isObject(part)) { fail(`llm.${name} must be an object`); continue }
+      const { baseUrl, model, apiKey } = part as Partial<LlmEndpoint> & { apiKey?: string | null }
+      if (typeof baseUrl !== 'string') fail(`llm.${name}.baseUrl must be a string`)
+      else if (baseUrl.trim() && !/^https?:\/\/[^\s]+$/i.test(baseUrl.trim())) fail(`llm.${name}.baseUrl must be an http(s) URL`)
+      if (typeof model !== 'string' || model.length > 120) fail(`llm.${name}.model must be a string of at most 120 characters`)
+      // `null` is how the panel clears a stored key; an absent or empty one means "keep what is there".
+      if (apiKey !== undefined && apiKey !== null && typeof apiKey !== 'string') fail(`llm.${name}.apiKey must be a string or null`)
+      else if (typeof apiKey === 'string' && apiKey.length > 500) fail(`llm.${name}.apiKey is too long`)
     }
     return { ok: !errors.length, errors }
   }

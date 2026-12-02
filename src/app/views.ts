@@ -9,6 +9,7 @@ import { followupOwners, latestAssignment, latestReport, liveTicket, ticketOutco
 import { ticketStage, canRetry, type TicketStage } from '../core/stage.ts'
 import { reasonText } from '../core/reasons.ts'
 import { LIMITS } from './limits.ts'
+import { redactLlm } from './llm.ts'
 import type { Runtime } from './runtime.ts'
 import type { Health } from './health.ts'
 import type { Receipt } from './store.ts'
@@ -388,7 +389,8 @@ export function createViews(runtime: Runtime) {
       return {
         revision: runtime.settings.revision(),
         policyVersion: runtime.settings.version(),
-        settings,
+        // The panel reads this, so the keys are replaced by a fact about them before they leave the server.
+        settings: { ...settings, llm: redactLlm(settings.llm) },
         blocks: [
           { block: 'policy', label: { zh: '授权规则', en: 'Rules' }, revision: runtime.settings.revision() },
           { block: 'eval', label: { zh: '评估', en: 'Eval' }, revision: runtime.settings.revision() },
