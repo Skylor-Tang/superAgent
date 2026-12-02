@@ -6,20 +6,22 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, useQuery } from '../api.ts'
 import type { PageProps } from '../page.ts'
-import { Btn, Card, CardHead, Chip, Empty, Icon, Segmented, ago, fullTime, text } from '../ui.tsx'
+import { useLocale } from '../locale.tsx'
+import { Btn, Card, CardHead, Chip, Empty, Icon, Segmented, admissionZh, ago, fullTime, text } from '../ui.tsx'
 import type { FieldSpec, SettingsView } from '../types.ts'
 
 type Group = 'policy' | 'eval' | 'executor' | 'sources' | 'history'
 
 const GROUPS: { value: Group; label: string; hint: string }[] = [
-  { value: 'policy', label: '规则与策略', hint: '哪些工作算「主动接单」，以及谁能发起' },
-  { value: 'eval', label: '评估', hint: '接受模式与研判超时' },
-  { value: 'executor', label: '执行', hint: '并发、目录与 worker 命令' },
-  { value: 'sources', label: '来源', hint: '每个来源的配置与启用状态' },
-  { value: 'history', label: '版本历史', hint: '每次保存都留下一条不可变记录' },
+  { value: 'policy', label: 'st.group.policy', hint: 'st.group.policy.hint' },
+  { value: 'eval', label: 'st.group.eval', hint: 'st.group.eval.hint' },
+  { value: 'executor', label: 'st.group.executor', hint: 'st.group.executor.hint' },
+  { value: 'sources', label: 'st.group.sources', hint: 'st.group.sources.hint' },
+  { value: 'history', label: 'st.group.history', hint: 'st.group.history.hint' },
 ]
 
 export function SettingsPage({ notify }: PageProps) {
+  const { t } = useLocale()
   const [group, setGroup] = useState<Group>('policy')
   const view = useQuery(() => api.settings(), [], 0)
   const data = view.data
@@ -28,7 +30,7 @@ export function SettingsPage({ notify }: PageProps) {
     <>
       <div className="grid side-main">
         <Card>
-          <CardHead title="分组" hint={data ? `当前修订 ${data.revision}` : undefined} />
+          <CardHead title={t('st.groups')} hint={data ? t('st.revision', { revision: data.revision }) : undefined} />
           <div className="card-body tight">
             <div className="list">
               {GROUPS.map(item => (
@@ -42,15 +44,15 @@ export function SettingsPage({ notify }: PageProps) {
               ))}
             </div>
             <div className="card-foot">
-              <div className="row spread"><span>策略版本</span><span className="mono">{data?.policyVersion.slice(0, 10) ?? '…'}</span></div>
-              <div className="row spread"><span>研判者</span><span className="mono">{data?.judge.name ?? '…'}</span></div>
-              <div className="row spread"><span>状态目录</span><span className="mono truncate" style={{ maxWidth: 150 }} title={data?.stateDir}>{data?.stateDir}</span></div>
+              <div className="row spread"><span>{t('st.policyVersion')}</span><span className="mono">{data?.policyVersion.slice(0, 10) ?? '…'}</span></div>
+              <div className="row spread"><span>{t('st.judge')}</span><span className="mono">{data?.judge.name ?? '…'}</span></div>
+              <div className="row spread"><span>{t('st.stateDir')}</span><span className="mono truncate" style={{ maxWidth: 150 }} title={data?.stateDir}>{data?.stateDir}</span></div>
             </div>
           </div>
         </Card>
 
         <div>
-          {!data ? <Card><div className="loading">读取设置…</div></Card> : null}
+          {!data ? <Card><div className="loading">{t('st.loading')}</div></Card> : null}
           {data && group === 'policy' ? <PolicyForm data={data} notify={notify} reload={view.reload} /> : null}
           {data && group === 'eval' ? <EvalForm data={data} notify={notify} reload={view.reload} /> : null}
           {data && group === 'executor' ? <ExecutorForm data={data} notify={notify} reload={view.reload} /> : null}
@@ -67,30 +69,34 @@ export function SettingsPage({ notify }: PageProps) {
 function SaveBar({ dirty, note, onSave, onReset, busy }: {
   dirty: boolean; note: string; onSave: () => void; onReset: () => void; busy?: boolean
 }) {
+  const { t } = useLocale()
   if (!dirty) return null
   return (
     <div className="savebar">
       <span className="grow">{note}</span>
-      <Btn size="sm" onClick={onReset}>放弃改动</Btn>
-      <Btn size="sm" variant="primary" onClick={onSave} disabled={busy}>{busy ? '保存中…' : '保存'}</Btn>
+      <Btn size="sm" onClick={onReset}>{t('st.discard')}</Btn>
+      <Btn size="sm" variant="primary" onClick={onSave} disabled={busy}>{busy ? t('st.saving') : t('st.save')}</Btn>
     </div>
   )
 }
 
-const useSaver = (block: string, revision: number, notify: (text: string, error?: boolean) => void, reload: () => void) =>
-  async (value: unknown) => {
+const useSaver = (block: string, revision: number, notify: (text: string, error?: boolean) => void, reload: () => void) => {
+  const { t } = useLocale()
+  return async (value: unknown) => {
     try {
       const result = await api.saveSettings(block, value, revision)
-      notify(`已保存 · 修订 ${result.revision} · 策略 ${result.policyVersion.slice(0, 8)}`)
+      notify(t('st.saved', { revision: result.revision, policy: result.policyVersion.slice(0, 8) }))
       reload()
     } catch (error) {
-      notify(error instanceof Error ? error.message : '保存失败', true)
+      notify(error instanceof Error ? error.message : t('st.saveFailed'), true)
     }
+  }
   }
 
 /* ---------------------------------------------------------------- 规则与策略 */
 
 function PolicyForm({ data, notify, reload }: { data: SettingsView; notify: (text: string, error?: boolean) => void; reload: () => void }) {
+  const { t } = useLocale()
   const [value, setValue] = useState(() => structuredClone(data.settings.policy))
   const [sourceId, setSourceId] = useState(data.sources[0]?.id ?? '')
   const revision = data.revision
@@ -104,9 +110,9 @@ function PolicyForm({ data, notify, reload }: { data: SettingsView; notify: (tex
 
   return (
     <Card>
-      <CardHead title="规则与策略" hint="规则变化会通知到受影响的在办工单，但不会取消它们" />
+      <CardHead title={t('st.group.policy')} hint={t('st.policy.hint')} />
       <div className="card-body stack">
-        <div className="section-title"><h3>评估规则</h3><span className="hint">每次研判对每条启用规则各判一次，命中与否都留档</span></div>
+        <div className="section-title"><h3>{t('st.rules')}</h3><span className="hint">{t('st.rules.hint')}</span></div>
         <div className="settings-grid">
           {value.rules.map((rule, index) => (
             <div className="rule" key={rule.id}>
@@ -124,30 +130,30 @@ function PolicyForm({ data, notify, reload }: { data: SettingsView; notify: (tex
                     const rules = [...value.rules]
                     rules[index] = { ...rule, name: event.target.value }
                     setValue({ ...value, rules })
-                  }} aria-label="规则名称" />
+                  }} aria-label={t('st.rule.name')} />
                 <span className="id">{rule.id}</span>
                 <span className="spacer" />
                 <Btn size="sm" variant="ghost" onClick={() => setValue({ ...value, rules: value.rules.filter(item => item.id !== rule.id) })}>
-                  删除
+                  {t('st.delete')}
                 </Btn>
               </div>
               <textarea value={rule.instruction} onChange={event => {
                 const rules = [...value.rules]
                 rules[index] = { ...rule, instruction: event.target.value }
                 setValue({ ...value, rules })
-              }} aria-label="规则说明" />
+              }} aria-label={t('st.rule.instruction')} />
             </div>
           ))}
         </div>
         <div className="row">
           <Btn size="sm" onClick={() => setValue({
             ...value,
-            rules: [...value.rules, { id: `rule-${value.rules.length + 1}`, name: '新规则', enabled: true, instruction: '描述这一类工作的边界。' }],
-          })}><Icon name="check" size={12} />添加规则</Btn>
+            rules: [...value.rules, { id: `rule-${value.rules.length + 1}`, name: t('st.rule.new'), enabled: true, instruction: t('st.rule.newInstruction') }],
+          })}><Icon name="check" size={12} />{t('st.rule.add')}</Btn>
         </div>
 
         <div className="sep" />
-        <div className="section-title"><h3>每个来源的名单</h3><span className="hint">身份只在来源内部有效，不跨来源映射</span></div>
+        <div className="section-title"><h3>{t('st.allow.lists')}</h3><span className="hint">{t('st.allow.lists.hint')}</span></div>
         <div className="row wrap">
           <Segmented
             value={sourceId}
@@ -155,32 +161,32 @@ function PolicyForm({ data, notify, reload }: { data: SettingsView; notify: (tex
             onChange={setSourceId}
           />
         </div>
-        {!sourceId ? <Empty title="还没有来源" /> : (
+        {!sourceId ? <Empty title={t('st.empty.sources')} /> : (
           <div className="grid cols-2">
             <div className="stack tight">
-              <div className="section-title"><h3>允许发起的人</h3></div>
+              <div className="section-title"><h3>{t('st.allow.who')}</h3></div>
               {part.allowed.map((entry, index) => (
                 <div className="row" key={index} style={{ gap: 6 }}>
-                  <input value={entry.id} placeholder="身份 id" aria-label="身份 id" onChange={event => {
+                  <input value={entry.id} placeholder={t('st.allow.id')} aria-label={t('st.allow.id')} onChange={event => {
                     const allowed = [...part.allowed]
                     allowed[index] = { ...entry, id: event.target.value }
                     setPart({ allowed })
                   }} />
-                  <input value={entry.name ?? ''} placeholder="显示名" aria-label="显示名" onChange={event => {
+                  <input value={entry.name ?? ''} placeholder={t('st.allow.name')} aria-label={t('st.allow.name')} onChange={event => {
                     const allowed = [...part.allowed]
                     allowed[index] = { ...entry, name: event.target.value }
                     setPart({ allowed })
                   }} />
-                  <Btn size="sm" variant="ghost" onClick={() => setPart({ allowed: part.allowed.filter((_, i) => i !== index) })}>删除</Btn>
+                  <Btn size="sm" variant="ghost" onClick={() => setPart({ allowed: part.allowed.filter((_, i) => i !== index) })}>{t('st.delete')}</Btn>
                 </div>
               ))}
-              <Btn size="sm" onClick={() => setPart({ allowed: [...part.allowed, { id: '', name: '' }] })}>添加身份</Btn>
-              <div className="faint" style={{ fontSize: 11 }}>名单内的人点名智能体，就是「明确请求」，任何模式下都会接单。</div>
+              <Btn size="sm" onClick={() => setPart({ allowed: [...part.allowed, { id: '', name: '' }] })}>{t('st.allow.add')}</Btn>
+              <div className="faint" style={{ fontSize: 11 }}>{t('st.allow.note')}</div>
             </div>
             <div className="stack tight">
-              <div className="section-title"><h3>准入表</h3></div>
+              <div className="section-title"><h3>{t('st.table')}</h3></div>
               <table className="admission">
-                <thead><tr><th>接收范围</th><th>名单内未点名</th><th>名单外点名</th><th>名单外未点名</th></tr></thead>
+                <thead><tr><th>{t('st.table.scope')}</th><th>{t('st.table.listedUnaddressed')}</th><th>{t('st.table.unlistedAddressed')}</th><th>{t('st.table.unlistedUnaddressed')}</th></tr></thead>
                 <tbody>
                   {data.sources.find(source => source.id === sourceId)?.fields.some(field => field.type === 'rows') ? null : null}
                   {rowsOf(data, sourceId).map(row => (
@@ -196,51 +202,50 @@ function PolicyForm({ data, notify, reload }: { data: SettingsView; notify: (tex
                             aria-label={`${row} ${cell}`}
                           >
                             {(cell === 'unlistedAddressed' ? ['explicit', 'inferred', 'ignore'] : ['inferred', 'ignore']).map(option => (
-                              <option key={option} value={option}>{ADMISSION_ZH[option] ?? option}</option>
+                              <option key={option} value={option}>{admissionZh[option] ?? option}</option>
                             ))}
                           </select>
                         </td>
                       ))}
                     </tr>
                   ))}
-                  {!rowsOf(data, sourceId).length ? <tr><td colSpan={4} className="faint">这个来源在设置页还没有配置接收范围</td></tr> : null}
+                  {!rowsOf(data, sourceId).length ? <tr><td colSpan={4} className="faint">{t('st.table.empty')}</td></tr> : null}
                 </tbody>
               </table>
               <div className="faint" style={{ fontSize: 11 }}>
-                未点名的消息只有在该范围「接收全部消息」时才进入准入表；否则只看点名与名单。
+                {t('st.table.note')}
               </div>
             </div>
           </div>
         )}
 
-        <div className="section-title"><h3>机器人名单</h3><span className="hint">只产生「推断」候选，永不能明确请求或停止</span></div>
+        <div className="section-title"><h3>{t('st.bots')}</h3><span className="hint">{t('st.bots.hint')}</span></div>
         <div className="stack tight">
           {(part.bots ?? []).map((entry, index) => (
             <div className="row" key={index} style={{ gap: 6 }}>
-              <input value={entry.id} placeholder="机器人 id" aria-label="机器人 id" onChange={event => {
+              <input value={entry.id} placeholder={t('st.bots.id')} aria-label={t('st.bots.id')} onChange={event => {
                 const bots = [...part.bots ?? []]
                 bots[index] = { ...entry, id: event.target.value }
                 setPart({ bots })
               }} />
-              <input value={entry.name ?? ''} placeholder="显示名" aria-label="机器人显示名" onChange={event => {
+              <input value={entry.name ?? ''} placeholder={t('st.bots.name')} aria-label={t('st.bots.name')} onChange={event => {
                 const bots = [...part.bots ?? []]
                 bots[index] = { ...entry, name: event.target.value }
                 setPart({ bots })
               }} />
-              <Btn size="sm" variant="ghost" onClick={() => setPart({ bots: (part.bots ?? []).filter((_, i) => i !== index) })}>删除</Btn>
+              <Btn size="sm" variant="ghost" onClick={() => setPart({ bots: (part.bots ?? []).filter((_, i) => i !== index) })}>{t('st.delete')}</Btn>
             </div>
           ))}
-          <Btn size="sm" onClick={() => setPart({ bots: [...part.bots ?? [], { id: '', name: '' }] })}>添加机器人</Btn>
+          <Btn size="sm" onClick={() => setPart({ bots: [...part.bots ?? [], { id: '', name: '' }] })}>{t('st.bots.add')}</Btn>
         </div>
       </div>
-      <SaveBar dirty={dirty} note="保存会生成新的策略版本；受影响的在办工单会收到一条变更输入" busy={false}
+      <SaveBar dirty={dirty} note={t('st.save.policy.note')} busy={false}
         onReset={() => setValue(structuredClone(data.settings.policy))} onSave={() => void save(value)} />
     </Card>
   )
 }
 
 /** The three admission values, in the panel's language; the stored value stays the code the Policy reads. */
-const ADMISSION_ZH: Record<string, string> = { explicit: '明确请求', inferred: '推断候选', ignore: '忽略' }
 
 const rowsOf = (data: SettingsView, sourceId: string): string[] => {
   const source = data.sources.find(item => item.id === sourceId)
@@ -251,41 +256,42 @@ const rowsOf = (data: SettingsView, sourceId: string): string[] => {
 /* ---------------------------------------------------------------- 评估 */
 
 function EvalForm({ data, notify, reload }: { data: SettingsView; notify: (text: string, error?: boolean) => void; reload: () => void }) {
+  const { t } = useLocale()
   const [value, setValue] = useState(() => structuredClone(data.settings.eval))
   const save = useSaver('eval', data.revision, notify, reload)
   const dirty = JSON.stringify(value) !== JSON.stringify(data.settings.eval)
   return (
     <Card>
-      <CardHead title="评估" hint="接受模式决定「推断类候选」能不能真的开工" />
+      <CardHead title={t('st.group.eval')} hint={t('st.eval.hint')} />
       <div className="card-body stack">
         <div className="field">
-          <label>接受模式</label>
+          <label>{t('st.eval.mode')}</label>
           <Segmented
             value={value.mode}
             options={[
-              { value: 'off', label: 'off · 不接推断' },
-              { value: 'observe', label: 'observe · 只记录' },
-              { value: 'auto', label: 'auto · 自动接单' },
+              { value: 'off', label: t('st.eval.off') },
+              { value: 'observe', label: t('st.eval.observe') },
+              { value: 'auto', label: t('st.eval.auto') },
             ]}
             onChange={mode => setValue({ ...value, mode })}
           />
           <div className="hint">
-            {value.mode === 'off' && '推断类候选根本不会出现：未点名、名单外、机器人的消息都不处理。'}
-            {value.mode === 'observe' && '推断类候选会被完整研判，正面的结论记成「本该接单」，但不会开工。先跑几天再切 auto。'}
-            {value.mode === 'auto' && '推断类候选在命中至少一条已启用规则、且方向已经明确时，直接开工。'}
+            {value.mode === 'off' && t('st.eval.off.note')}
+            {value.mode === 'observe' && t('st.eval.observe.note')}
+            {value.mode === 'auto' && t('st.eval.auto.note')}
           </div>
         </div>
         <div className="field" style={{ maxWidth: 260 }}>
-          <label>研判超时（秒）</label>
+          <label>{t('st.eval.timeout')}</label>
           <input type="number" min={10} max={3600} value={value.timeoutSeconds}
             onChange={event => setValue({ ...value, timeoutSeconds: Number(event.target.value) })} />
-          <div className="hint">超时后触发会重新排队两次，第三次记为「未完成」并请人处理。</div>
+          <div className="hint">{t('st.eval.timeout.hint')}</div>
         </div>
         <div className="tl-note">
-          明确请求在任何模式下都直接生效：它是名单内的人点名智能体说出的话，不需要模式批准。
+          {t('st.eval.explicit')}
         </div>
       </div>
-      <SaveBar dirty={dirty} note="模式变化会重启进行中的研判，并通知受影响的在办工单" busy={false}
+      <SaveBar dirty={dirty} note={t('st.save.eval.note')} busy={false}
         onReset={() => setValue(structuredClone(data.settings.eval))} onSave={() => void save(value)} />
     </Card>
   )
@@ -294,47 +300,48 @@ function EvalForm({ data, notify, reload }: { data: SettingsView; notify: (text:
 /* ---------------------------------------------------------------- 执行 */
 
 function ExecutorForm({ data, notify, reload }: { data: SettingsView; notify: (text: string, error?: boolean) => void; reload: () => void }) {
+  const { t } = useLocale()
   const [value, setValue] = useState(() => structuredClone(data.settings.executor))
   const save = useSaver('executor', data.revision, notify, reload)
   const dirty = JSON.stringify(value) !== JSON.stringify(data.settings.executor)
   return (
     <Card>
-      <CardHead title="执行" hint="执行环境由面板持有：发给主会话的文字不能改这里的命令" />
+      <CardHead title={t('st.group.executor')} hint={t('st.ex.hint')} />
       <div className="card-body stack">
         <div className="grid cols-2">
           <div className="field">
-            <label>并发槽位</label>
+            <label>{t('st.ex.slots')}</label>
             <input type="number" min={1} max={10} value={value.maxWorkers}
               onChange={event => setValue({ ...value, maxWorkers: Number(event.target.value) })} />
-            <div className="hint">人的消息可以额外占用一个槽位，所以新工作不会挡住已有工单。</div>
+            <div className="hint">{t('st.ex.slots.hint')}</div>
           </div>
           <div className="field">
-            <label>工单根目录</label>
-            <input value={value.directory} placeholder="留空＝<stateDir>/work"
+            <label>{t('st.ex.dir')}</label>
+            <input value={value.directory} placeholder={t('st.ex.dir.placeholder')}
               onChange={event => setValue({ ...value, directory: event.target.value })} />
-            <div className="hint">每个工单一个目录，目录名由标题与短 id 组成。</div>
+            <div className="hint">{t('st.ex.dir.hint')}</div>
           </div>
         </div>
         <div className="field">
-          <label>准备命令（可选）</label>
-          <input value={value.prepare} placeholder="例如 git worktree add …"
+          <label>{t('st.ex.prepare')}</label>
+          <input value={value.prepare} placeholder={t('st.ex.prepare.placeholder')}
             onChange={event => setValue({ ...value, prepare: event.target.value })} />
-          <div className="hint">第一次派工前运行一次；失败会让工单进入「失败」阶段并保留输出。</div>
+          <div className="hint">{t('st.ex.prepare.hint')}</div>
         </div>
         <div className="field">
-          <label>Worker 命令（可选）</label>
-          <textarea value={value.workerCommand} placeholder="留空＝内建演示 worker。可以写任何在工单目录里执行的命令，标准输出会成为报告。"
+          <label>{t('st.ex.worker')}</label>
+          <textarea value={value.workerCommand} placeholder={t('st.ex.worker.placeholder')}
             onChange={event => setValue({ ...value, workerCommand: event.target.value })} />
           <div className="hint">
-            环境变量：<span className="mono">DSH_SUPERAGENT_TICKET</span>、<span className="mono">DSH_SUPERAGENT_DIR</span>、<span className="mono">INPUT</span>（最近一条输入文本）。
+            {t('st.ex.env')}<span className="mono">DSH_SUPERAGENT_TICKET</span>{t('st.ex.envSep')}<span className="mono">DSH_SUPERAGENT_DIR</span>{t('st.ex.envSep')}<span className="mono">INPUT</span>{t('st.ex.envNote')}
           </div>
         </div>
         <div className="tl-note">
-          内建 worker 不会修改仓库：它写一份 RESULT.md 并如实报告。要接入真实 agent，把它的 CLI 写进 worker 命令即可，
-          域层不需要任何改动。
+          {t('st.ex.builtin')}
+          
         </div>
       </div>
-      <SaveBar dirty={dirty} note="保存只影响之后启动的派工" busy={false}
+      <SaveBar dirty={dirty} note={t('st.save.ex.note')} busy={false}
         onReset={() => setValue(structuredClone(data.settings.executor))} onSave={() => void save(value)} />
     </Card>
   )
@@ -343,6 +350,7 @@ function ExecutorForm({ data, notify, reload }: { data: SettingsView; notify: (t
 /* ---------------------------------------------------------------- 来源 */
 
 function SourcesForm({ data, notify, reload }: { data: SettingsView; notify: (text: string, error?: boolean) => void; reload: () => void }) {
+  const { t } = useLocale()
   const [sourceId, setSourceId] = useState(data.sources[0]?.id ?? '')
   const source = data.sources.find(item => item.id === sourceId)
   const stored = data.settings.sources[sourceId]
@@ -362,20 +370,20 @@ function SourcesForm({ data, notify, reload }: { data: SettingsView; notify: (te
 
   return (
     <Card>
-      <CardHead title="来源" hint="来源只管「读到什么」，它读到的消息能不能开工由策略决定" />
+      <CardHead title={t('st.group.sources')} hint={t('st.src.hint')} />
       <div className="card-body stack">
         <Segmented value={sourceId} options={data.sources.map(item => ({ value: item.id, label: `${text(item.title)} · ${item.id}` }))} onChange={setSourceId} />
-        {!source ? <Empty title="还没有来源" /> : (
+        {!source ? <Empty title={t('st.empty.sources')} /> : (
           <>
             <div className="row spread">
               <div>
                 <div style={{ fontWeight: 500 }}>{text(source.title)} <span className="mono faint">{source.kind}</span></div>
-                <div className="muted" style={{ fontSize: 12 }}>每个来源实例是自己的配置；关闭后它的事件不再进入系统，待发回复会等待而不丢弃。</div>
+                <div className="muted" style={{ fontSize: 12 }}>{t('st.src.note')}</div>
               </div>
               <label className="switch">
                 <input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} />
                 <span className="track" />
-                <span>{enabled ? '已启用' : '已停用'}</span>
+                <span>{enabled ? t('st.src.enabled') : t('st.src.disabled')}</span>
               </label>
             </div>
             {source.problem ? <div className="tl-note err">{source.problem}</div> : null}
@@ -387,7 +395,7 @@ function SourcesForm({ data, notify, reload }: { data: SettingsView; notify: (te
           </>
         )}
       </div>
-      <SaveBar dirty={dirty} note={`保存 ${sourceId} 的配置`} busy={false}
+      <SaveBar dirty={dirty} note={t('st.src.saveNote', { id: sourceId })} busy={false}
         onReset={() => { setEnabled(stored?.enabled ?? true); setConfig({ ...(stored?.config ?? {}) }) }}
         onSave={() => void save(block)} />
     </Card>
@@ -398,6 +406,7 @@ const asLocalized = (value: unknown): { zh: string; en: string } | string | unde
   typeof value === 'string' ? value : (value && typeof value === 'object' ? value as { zh: string; en: string } : undefined)
 
 function FieldEditor({ field, value, onChange }: { field: FieldSpec; value: unknown; onChange: (next: unknown) => void }) {
+  const { t } = useLocale()
   const label = text(asLocalized(field.label))
   const hint = text(asLocalized(field.hint))
   if (field.type === 'switch') {
@@ -407,7 +416,7 @@ function FieldEditor({ field, value, onChange }: { field: FieldSpec; value: unkn
         <label className="switch">
           <input type="checkbox" checked={!!value} onChange={event => onChange(event.target.checked)} />
           <span className="track" />
-          <span className="muted" style={{ fontSize: 11.5 }}>{value ? '开' : '关'}</span>
+          <span className="muted" style={{ fontSize: 11.5 }}>{value ? t('st.src.on') : t('st.src.off')}</span>
         </label>
         {hint ? <div className="hint">{hint}</div> : null}
       </div>
@@ -440,11 +449,11 @@ function FieldEditor({ field, value, onChange }: { field: FieldSpec; value: unkn
                     onChange(next)
                   }} />
               ))}
-              <Btn size="sm" variant="ghost" onClick={() => onChange(rows.filter((_, i) => i !== index))}>删除</Btn>
+              <Btn size="sm" variant="ghost" onClick={() => onChange(rows.filter((_, i) => i !== index))}>{t('st.delete')}</Btn>
             </div>
           ))}
           <Btn size="sm" onClick={() => onChange([...rows, Object.fromEntries(columns.map(column => [column.key, column.type === 'switch' ? true : '']))])}>
-            添加一行
+            {t('st.rows.add')}
           </Btn>
         </div>
         {hint ? <div className="hint">{hint}</div> : null}
@@ -464,12 +473,13 @@ function FieldEditor({ field, value, onChange }: { field: FieldSpec; value: unkn
 /* ---------------------------------------------------------------- 历史 */
 
 function History() {
+  const { t } = useLocale()
   const history = useQuery(() => api.history(), [], 0)
   return (
     <Card>
-      <CardHead title="版本历史" hint="每次保存都是一条不可变记录，保存时声明自己基于哪个修订" />
+      <CardHead title={t('st.group.history')} hint={t('st.history.hint')} />
       <div className="card-body">
-        {!history.data?.length ? <Empty title="还没有保存记录" /> : (
+        {!history.data?.length ? <Empty title={t('st.history.empty')} /> : (
           <div className="history">
             {history.data.map(row => (
               <div className="h" key={row.revision}>

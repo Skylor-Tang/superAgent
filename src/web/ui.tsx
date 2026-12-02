@@ -163,6 +163,9 @@ export const viaLabel: Record<string, string> = {
 }
 export const strengthLabel = (strength: string): string => strength === 'explicit' ? '明确' : '推断'
 
+/** What an admission-table cell grants, in the table's own words. */
+export const admissionZh: Record<string, string> = { explicit: '明确请求', inferred: '推断候选', ignore: '忽略' }
+
 /* ---------------------------------------------------------------- 状态显示 */
 
 export function Dot({ tone }: { tone: string }) {
