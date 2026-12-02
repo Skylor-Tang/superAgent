@@ -11,6 +11,7 @@ import { dirname } from 'node:path'
 import type { Decision, Ticket, Thread, Trigger, TriggerDisposition } from '../core/model.ts'
 import type { Repositories } from '../core/ports.ts'
 import type { SettingsBlock, SettingsOrigin } from './policy.ts'
+import { runMigrations, schemaVersion } from './migration.ts'
 
 export type Receipt = {
   id: string
@@ -86,34 +87,16 @@ export class Store implements Repositories {
     return rows.map(row => Store.parse<T>(row.json))
   }
 
+  /**
+   * Bring the file to the schema this build knows, before any repository reads a table. The steps and the version they
+   * reach live in `migration.ts`; a step already applied is never replayed, so a start never rewrites live work.
+   */
   private migrate(): void {
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS trigger (id TEXT PRIMARY KEY, at TEXT NOT NULL, source TEXT NOT NULL, json TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS disposition (trigger_id TEXT PRIMARY KEY, json TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS thread (key TEXT PRIMARY KEY, source TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 0, json TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS ticket (id TEXT PRIMARY KEY, open INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 0, json TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS decision (id TEXT PRIMARY KEY, thread_key TEXT NOT NULL, at TEXT NOT NULL, json TEXT NOT NULL);
-      CREATE INDEX IF NOT EXISTS decision_thread ON decision (thread_key, at);
-      CREATE TABLE IF NOT EXISTS effect (kind TEXT NOT NULL, key TEXT NOT NULL, payload TEXT NOT NULL, seq INTEGER NOT NULL,
-        due TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, error TEXT, PRIMARY KEY (kind, key));
-      CREATE INDEX IF NOT EXISTS effect_due ON effect (due);
-      CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, status TEXT NOT NULL, ticket_id TEXT, channel_key TEXT, json TEXT NOT NULL,
-        attempts INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0, due TEXT, dropped_reason TEXT);
-      CREATE INDEX IF NOT EXISTS outbox_waiting ON outbox (status, due);
-      CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS settings_version (revision INTEGER PRIMARY KEY, at TEXT NOT NULL, origin TEXT NOT NULL,
-        json TEXT NOT NULL, summary TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS forum_message (id TEXT PRIMARY KEY, source TEXT NOT NULL, room TEXT NOT NULL, at TEXT NOT NULL,
-        actor TEXT NOT NULL, actor_name TEXT, human INTEGER NOT NULL, text TEXT NOT NULL, addressed TEXT, kind TEXT NOT NULL,
-        topic TEXT);
-      CREATE INDEX IF NOT EXISTS forum_room ON forum_message (source, room, at);
-    `)
-    // A database written before a column existed gets it here, so an upgrade never asks a person to delete their state.
-    const columns = this.all<{ name: string }>('PRAGMA table_info(forum_message)').map(column => column.name)
-    if (!columns.includes('topic')) this.db.exec('ALTER TABLE forum_message ADD COLUMN topic TEXT')
-    if (!this.kvGet('schema')) this.kvSet('schema', '2')
+    runMigrations(this.db)
   }
+
+  /** The schema version the file is at, for the panel and for a test that upgrades a file on disk. */
+  schemaVersion(): number { return schemaVersion(this.db) }
 
   close(): void { this.db.close() }
 
