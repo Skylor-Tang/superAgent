@@ -8,17 +8,19 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, useQuery, useToast } from './api.ts'
 import type { State } from './types.ts'
 import { Icon, ago } from './ui.tsx'
+import { useLocale, LANGUAGE_NAME } from './locale.tsx'
+import type { MessageKey } from './locales/zh.ts'
 import { EvaluationPage, ExecutionPage, OverviewPage, SettingsPage, SourcePage, TriggerPage } from './pages/index.ts'
 import type { PageId, PageProps } from './page.ts'
 
 const PAGES = [
-  { id: 'overview', label: '总览', glyph: 'overview', lede: '先看需要你的工单，再看系统健康与最近变化' },
-  { id: 'source', label: '来源', glyph: 'source', lede: '每条事件从哪来、被谁读到、回复写回哪里' },
-  { id: 'trigger', label: '触发', glyph: 'trigger', lede: '线程里的事件、去向与订阅关系' },
-  { id: 'eval', label: '研判', glyph: 'eval', lede: '每一次决定、它的理由与命中的规则' },
-  { id: 'execution', label: '执行', glyph: 'execution', lede: '工单的授权、阶段、投递与处理动作' },
-  { id: 'settings', label: '设置', glyph: 'settings', lede: '策略、评估、执行与来源；每次保存都留版本' },
-] as const
+  { id: 'overview', glyph: 'overview', label: 'nav.overview', lede: 'nav.overview.lede' },
+  { id: 'source', glyph: 'source', label: 'nav.source', lede: 'nav.source.lede' },
+  { id: 'trigger', glyph: 'trigger', label: 'nav.trigger', lede: 'nav.trigger.lede' },
+  { id: 'eval', glyph: 'eval', label: 'nav.eval', lede: 'nav.eval.lede' },
+  { id: 'execution', glyph: 'execution', label: 'nav.execution', lede: 'nav.execution.lede' },
+  { id: 'settings', glyph: 'settings', label: 'nav.settings', lede: 'nav.settings.lede' },
+] as const satisfies readonly { id: PageId; glyph: string; label: MessageKey; lede: MessageKey }[]
 
 const readRoute = (): { page: PageId; param?: string } => {
   const raw = window.location.hash.replace(/^#\/?/, '')
@@ -29,6 +31,7 @@ const readRoute = (): { page: PageId; param?: string } => {
 }
 
 export function App() {
+  const { t, lang, setLang } = useLocale()
   const [route, setRoute] = useState(readRoute)
   const [query, setQuery] = useState('')
   const { toast, show } = useToast()
@@ -74,38 +77,42 @@ export function App() {
     <div className="shell">
       <aside className="rail">
         <div className="rail-mark">
-          <div className="name">Superagent</div>
-          <div className="sub">监督台 · 主动型智能体</div>
+          <div className="name">{t('app.mark')}</div>
+          <div className="sub">{t('app.sub')}</div>
         </div>
-        <nav className="rail-nav" aria-label="主导航">
+        <nav className="rail-nav" aria-label={t('app.nav')}>
           {PAGES.map(item => (
-            <button key={item.id} className="nav-item" aria-current={route.page === item.id ? 'page' : undefined} onClick={() => go(item.id)}>
+            <button type="button" key={item.id} className="nav-item" aria-current={route.page === item.id ? 'page' : undefined} onClick={() => go(item.id)}>
               <Icon name={item.glyph} size={16} className="nav-glyph" />
-              <span className="nav-label">{item.label}</span>
+              <span className="nav-label">{t(item.label)}</span>
               {navCount[item.id] ? <span className="nav-hint num">{navCount[item.id]}</span> : null}
             </button>
           ))}
         </nav>
         <div className="rail-foot">
           <div className="row spread">
-            <span>策略版本</span>
+            <span>{t('rail.policyVersion')}</span>
             <code>{state.data?.policyVersion.slice(0, 8) ?? '…'}</code>
           </div>
           <div className="row spread">
-            <span>研判</span>
+            <span>{t('rail.judge')}</span>
             <code>{state.data?.judge.name ?? '…'}</code>
           </div>
           <div className="row spread">
-            <span>待处理效果</span>
+            <span>{t('rail.pendingEffects')}</span>
             <code className="num">{state.data?.pendingEffects ?? 0}</code>
           </div>
+          <button type="button" className="nav-item" aria-label={t('app.language')} onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}>
+            <Icon name="settings" size={14} className="nav-glyph" />
+            <span className="nav-label">{LANGUAGE_NAME[lang === 'zh' ? 'en' : 'zh']}</span>
+          </button>
         </div>
       </aside>
 
       <div className="main">
         <header className="topbar">
-          <h1>{page.label}</h1>
-          <span className="lede">{page.lede}</span>
+          <h1>{t(page.label)}</h1>
+          <span className="lede">{t(page.lede)}</span>
           <span className="topbar-spacer" />
 
           <div className="search" ref={searchBox}>
@@ -113,8 +120,8 @@ export function App() {
             <input
               value={query}
               onChange={event => setQuery(event.target.value)}
-              placeholder="搜索触发、线程、工单"
-              aria-label="搜索"
+              placeholder={t('search.placeholder')}
+              aria-label={t('search.aria')}
               onKeyDown={event => {
                 if (event.key === 'Escape') setQuery('')
                 if (event.key === 'Enter' && search.data?.tickets[0]) go('execution', search.data.tickets[0].id)
@@ -125,9 +132,9 @@ export function App() {
               <div className="search-pop">
                 {search.data.tickets.length ? (
                   <>
-                    <h4>工单</h4>
+                    <h4>{t('search.tickets')}</h4>
                     {search.data.tickets.map(ticket => (
-                      <button key={ticket.id} onClick={() => go('execution', ticket.id)}>
+                      <button type="button" key={ticket.id} onClick={() => go('execution', ticket.id)}>
                         <div>{ticket.title}</div>
                         <div className="sub mono">{ticket.id.slice(0, 10)} · {ago(ticket.updatedAt)}</div>
                       </button>
@@ -136,9 +143,9 @@ export function App() {
                 ) : null}
                 {search.data.threads.length ? (
                   <>
-                    <h4>线程</h4>
+                    <h4>{t('search.threads')}</h4>
                     {search.data.threads.map(thread => (
-                      <button key={thread.key} onClick={() => go('trigger', thread.key)}>
+                      <button type="button" key={thread.key} onClick={() => go('trigger', thread.key)}>
                         <div>{thread.label}</div>
                         <div className="sub mono">{thread.key}</div>
                       </button>
@@ -147,9 +154,9 @@ export function App() {
                 ) : null}
                 {search.data.triggers.length ? (
                   <>
-                    <h4>触发</h4>
+                    <h4>{t('search.triggers')}</h4>
                     {search.data.triggers.map(trigger => (
-                      <button key={trigger.id} onClick={() => go('trigger', trigger.threadKey)}>
+                      <button type="button" key={trigger.id} onClick={() => go('trigger', trigger.threadKey)}>
                         <div className="truncate">{trigger.text}</div>
                         <div className="sub">{trigger.actor} · {ago(trigger.at)}</div>
                       </button>
@@ -157,24 +164,24 @@ export function App() {
                   </>
                 ) : null}
                 {!search.data.tickets.length && !search.data.threads.length && !search.data.triggers.length
-                  ? <div className="empty">没有匹配的记录</div> : null}
+                  ? <div className="empty">{t('search.empty')}</div> : null}
               </div>
             ) : null}
           </div>
 
           {state.data ? (
             <>
-              <span className={`pill ${state.data.paused ? 'warn' : 'quiet'}`} title="暂停会停止派工、评估与回复，但仍继续记录触发">
+              <span className={`pill ${state.data.paused ? 'warn' : 'quiet'}`} title={t('status.pausedHint')}>
                 <Icon name={state.data.paused ? 'pause' : 'play'} size={12} />
-                {state.data.paused ? '已暂停' : '运行中'}
+                {state.data.paused ? t('status.paused') : t('status.running')}
               </span>
-              <span className="pill quiet" title="接受模式决定推断类候选是否会被接单">
-                模式 <b>{state.data.mode}</b>
+              <span className="pill quiet" title={t('status.modeHint')}>
+                {t('status.mode')} <b>{state.data.mode}</b>
               </span>
-              <button className={`pill ${problems ? 'warn' : 'ok'} clickable`} onClick={() => go('settings')}
-                title={problems ? '有一个部分连续失败，需要查看' : '没有连续失败'}>
+              <button type="button" className={`pill ${problems ? 'warn' : 'ok'} clickable`} onClick={() => go('settings')}
+                title={problems ? t('status.problemsHint') : t('status.okHint')}>
                 <span className={`dot ${problems ? 'error' : 'working'}`} />
-                {problems ? `${problems} 个问题` : '无问题'}
+                {problems ? t('status.problems', { count: problems }) : t('status.ok')}
               </button>
             </>
           ) : null}
@@ -195,8 +202,8 @@ export function App() {
       {toast ? <div className={`toast ${toast.error ? 'error' : ''}`}>{toast.text}</div> : null}
       {state.error ? (
         <div className="toast error">
-          无法连接服务：{state.error}
-          <button className="btn sm ghost" style={{ color: 'inherit', marginLeft: 8 }} onClick={state.reload}>重试</button>
+          {t('offline')}：{state.error}
+          <button type="button" className="btn sm ghost" style={{ color: 'inherit', marginLeft: 8 }} onClick={state.reload}>{t('retry')}</button>
         </div>
       ) : null}
     </div>
