@@ -7,6 +7,10 @@
   "engines": {
     "node": ">=22.18"
   },
+  "bin": {
+    "sa": "bin/sa",
+    "superagent-worker": "bin/worker-agent"
+  },
   "scripts": {
     "dev": "node --watch src/app/server.ts",
     "start": "node src/app/server.ts",
