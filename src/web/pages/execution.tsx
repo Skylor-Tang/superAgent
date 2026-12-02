@@ -3,21 +3,24 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { api, useQuery } from '../api.ts'
 import type { PageProps } from '../page.ts'
 import { ago, Btn, Card, CardHead, Chip, Confirm, Drawer, Empty, Icon, Load, Metric, Prose, Segmented, StageCell,
-  clockTime, decisionLabel, fullTime, outcomeLabel, reasonZh, reportLabel, stageLabel, viaLabel } from '../ui.tsx'
+  clockTime, decisionLabel, fullTime, inputLabel, outcomeLabel, reasonZh, reportLabel, stageLabel, strengthLabel, viaLabel } from '../ui.tsx'
 import type { TicketDetail, TicketRow } from '../types.ts'
+import { useLocale, type Vars } from '../locale.tsx'
+import type { MessageKey } from '../locales/zh.ts'
 
 const FILTERS = [
-  { value: 'open', label: '未结束' },
-  { value: 'person', label: '待人工' },
-  { value: 'pending', label: '排队中' },
-  { value: 'working', label: '运行中' },
-  { value: 'waiting', label: '等待触发' },
-  { value: 'ended', label: '已结束' },
+  { value: 'open', label: 'ex.filter.open' },
+  { value: 'person', label: 'ex.filter.person' },
+  { value: 'pending', label: 'ex.filter.pending' },
+  { value: 'working', label: 'ex.filter.working' },
+  { value: 'waiting', label: 'ex.filter.waiting' },
+  { value: 'ended', label: 'ex.filter.ended' },
 ] as const
 
 type Filter = (typeof FILTERS)[number]['value']
 
 export function ExecutionPage({ param, go, notify, state }: PageProps) {
+  const { t } = useLocale()
   const [filter, setFilter] = useState<Filter>('open')
   const [paused, setPaused] = useState<boolean | undefined>(state?.paused)
   const [confirmStop, setConfirmStop] = useState(false)
@@ -45,7 +48,7 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
       detail.reload()
       tickets.reload()
     } catch (error) {
-      notify(error instanceof Error ? error.message : '操作失败', true)
+      notify(error instanceof Error ? error.message : t('ex.failed'), true)
     }
   }
 
@@ -54,31 +57,31 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
     try {
       await api.pause(next)
       setPaused(next)
-      notify(next ? '已暂停：停止派工、评估与回复，仍继续记录触发' : '已恢复处理')
+      notify(next ? t('ex.paused') : t('ex.resumed'))
     } catch (error) {
-      notify(error instanceof Error ? error.message : '操作失败', true)
+      notify(error instanceof Error ? error.message : t('ex.failed'), true)
     }
   }
 
   return (
     <>
       <div className="grid cols-4">
-        <Metric k="待人工处理" tone={counts.person ? 'attention' : undefined} active={filter === 'person'} v={counts.person}
-          f="缺少一个人的输入" onClick={() => setFilter('person')} />
-        <Metric k="排队中" active={filter === 'pending'} v={counts.queued} f="等待可用的 worker 槽位" onClick={() => setFilter('pending')} />
-        <Metric k="运行中" active={filter === 'working'} v={counts.working} f="worker 正在处理" onClick={() => setFilter('working')} />
-        <Metric k="已结束" active={filter === 'ended'} v={ended.data?.items.length ?? 0} f="含人工停止与无需处理" onClick={() => setFilter('ended')} />
+        <Metric k={t('ex.metric.person')} tone={counts.person ? 'attention' : undefined} active={filter === 'person'} v={counts.person}
+          f={t('ex.metric.person.foot')} onClick={() => setFilter('person')} />
+        <Metric k={t('ex.metric.queued')} active={filter === 'pending'} v={counts.queued} f={t('ex.metric.queued.foot')} onClick={() => setFilter('pending')} />
+        <Metric k={t('ex.metric.working')} active={filter === 'working'} v={counts.working} f={t('ex.metric.working.foot')} onClick={() => setFilter('working')} />
+        <Metric k={t('ex.metric.ended')} active={filter === 'ended'} v={ended.data?.items.length ?? 0} f={t('ex.metric.ended.foot')} onClick={() => setFilter('ended')} />
       </div>
 
       <Card>
         <div className="card-head" style={{ borderBottom: 0 }}>
-          <h2>处理控制</h2>
-          <span className="hint">暂停不打断正在执行的回合；恢复后按当时的策略重新校验</span>
+          <h2>{t('ex.control')}</h2>
+          <span className="hint">{t('ex.control.hint')}</span>
           <span className="spacer" />
           <span className="row" style={{ gap: 10 }}>
             <Load active={state?.workers.active ?? 0} max={state?.workers.max ?? 1} />
             <Btn size="sm" variant={paused ? 'primary' : 'danger'} onClick={() => void togglePause()}>
-              <Icon name={paused ? 'play' : 'pause'} size={13} />{paused ? '恢复处理' : '暂停处理'}
+              <Icon name={paused ? 'play' : 'pause'} size={13} />{paused ? t('ex.resume') : t('ex.pause')}
             </Btn>
           </span>
         </div>
@@ -86,29 +89,29 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
 
       <Card>
         <CardHead
-          title="工单"
-          hint="阶段自上而下判定，第一行匹配即成立"
+          title={t('ex.tickets')}
+          hint={t('ex.tickets.hint')}
           right={
             <Segmented
               value={filter}
-              options={FILTERS.map(item => ({ ...item }))}
+              options={FILTERS.map(item => ({ value: item.value, label: t(item.label) }))}
               onChange={value => { setFilter(value); setSelected(undefined) }}
             />
           }
         />
         <div className="card-body tight scroll-x">
           {!tickets.data?.items.length ? (
-            <Empty title="这个筛选下没有工单" hint="在来源页发一条点名智能体的请求" />
+            <Empty title={t('ex.empty.tickets')} hint={t('ex.empty.tickets.hint')} />
           ) : (
             <table className="rows">
               <thead>
                 <tr>
-                  <th>工单</th>
-                  <th style={{ width: 116 }}>阶段</th>
-                  <th style={{ width: 74 }}>授权</th>
-                  <th style={{ width: 150 }}>规则</th>
-                  <th style={{ width: 170 }}>线程</th>
-                  <th className="right" style={{ width: 72 }}>更新</th>
+                  <th>{t('ex.col.ticket')}</th>
+                  <th style={{ width: 116 }}>{t('ex.col.stage')}</th>
+                  <th style={{ width: 74 }}>{t('ex.col.mandate')}</th>
+                  <th style={{ width: 150 }}>{t('ex.col.rules')}</th>
+                  <th style={{ width: 170 }}>{t('ex.col.thread')}</th>
+                  <th className="right" style={{ width: 72 }}>{t('ex.col.updated')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -123,7 +126,7 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
                       </div>
                     </td>
                     <td><StageCell ticket={ticket} /></td>
-                    <td><span className="chip line">{ticket.strength === 'explicit' ? '明确' : '推断'}</span></td>
+                    <td><span className="chip line">{strengthLabel(ticket.strength)}</span></td>
                     <td className="secondary truncate" style={{ maxWidth: 150 }}>{ticket.rules.join('、') || '—'}</td>
                     <td>
                       {ticket.thread ? (
@@ -142,19 +145,19 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
       </Card>
 
       <Card>
-        <CardHead title="最近结束" hint="工单为什么结束，比它什么时候结束更重要" right={
-          <span className="faint" style={{ fontSize: 11 }}>{ended.data?.items.length ?? 0} 条</span>
+        <CardHead title={t('ex.ended.recent')} hint={t('ex.ended.hint')} right={
+          <span className="faint" style={{ fontSize: 11 }}>{t('tg.count', { count: ended.data?.items.length ?? 0 })}</span>
         } />
         <div className="card-body tight scroll-x">
-          {!ended.data?.items.length ? <Empty title="还没有结束的工单" /> : (
+          {!ended.data?.items.length ? <Empty title={t('ex.ended.empty')} /> : (
             <table className="rows">
               <thead>
                 <tr>
-                  <th>工单</th>
-                  <th style={{ width: 96 }}>结果</th>
-                  <th style={{ width: 96 }}>结束方</th>
-                  <th style={{ width: 120 }}>最后报告</th>
-                  <th className="right" style={{ width: 76 }}>结束于</th>
+                  <th>{t('ex.col.ticket')}</th>
+                  <th style={{ width: 96 }}>{t('ex.col.result')}</th>
+                  <th style={{ width: 96 }}>{t('ex.col.endedBy')}</th>
+                  <th style={{ width: 120 }}>{t('ex.col.lastReport')}</th>
+                  <th className="right" style={{ width: 76 }}>{t('ex.col.endedAt')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -167,7 +170,7 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
                     <td><Chip tone={ticket.ended?.outcome === 'completed' || ticket.ended?.outcome === 'merged' ? 'teal' : ticket.ended?.outcome === 'stopped' ? 'orange' : 'line'}>
                       {outcomeLabel[ticket.ended?.outcome ?? ''] ?? ticket.ended?.outcome}
                     </Chip></td>
-                    <td className="secondary">{ticket.ended?.by === 'human' ? '人' : '执行器'}</td>
+                    <td className="secondary">{ticket.ended?.by === 'human' ? t('ex.by.human') : t('ex.by.executor')}</td>
                     <td className="secondary">{ticket.report ? (reportLabel[ticket.report.state] ?? ticket.report.state) : '—'}</td>
                     <td className="right faint nowrap">{ago(ticket.ended?.at)}</td>
                   </tr>
@@ -180,7 +183,7 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
 
       <Drawer
         open={!!detail.data}
-        title={detail.data?.title ?? '工单'}
+        title={detail.data?.title ?? t('ex.drawer.title')}
         sub={detail.data ? <span className="row" style={{ gap: 8 }}><StageCell ticket={detail.data} />
           <span className="mono">{detail.data.id.slice(0, 10)}</span>
           <span>·</span><span>{viaLabel[detail.data.via] ?? detail.data.via}</span></span> : undefined}
@@ -188,20 +191,20 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
         actions={detail.data ? (
           <>
             {detail.data.canRetry ? (
-              <Btn size="sm" variant="primary" onClick={() => void act('已重试：新的派工已启动', () => api.retry(detail.data!.id))}>
-                <Icon name="retry" size={12} />重试
+              <Btn size="sm" variant="primary" onClick={() => void act(t('ex.retried'), () => api.retry(detail.data!.id))}>
+                <Icon name="retry" size={12} />{t('ex.retry')}
               </Btn>
             ) : null}
             {detail.data.follows.filter(follow => !follow.closed).length ? (
-              <Btn size="sm" variant="primary" onClick={() => void act('已验收：工单随线程关闭而结束', () => api.closeThread(detail.data!.follows.find(f => !f.closed)!.thread, 'merged'))}>
-                <Icon name="check" size={12} />验收通过
+              <Btn size="sm" variant="primary" onClick={() => void act(t('ex.accepted'), () => api.closeThread(detail.data!.follows.find(f => !f.closed)!.thread, 'merged'))}>
+                <Icon name="check" size={12} />{t('ex.accept')}
               </Btn>
             ) : null}
             {detail.data.mayRequestStatus ? (
-              <Btn size="sm" onClick={() => void act('已向 worker 请求状态', () => api.status(detail.data!.id))}>请求状态</Btn>
+              <Btn size="sm" onClick={() => void act(t('ex.statusAsked'), () => api.status(detail.data!.id))}>{t('ex.requestStatus')}</Btn>
             ) : null}
             {!detail.data.ended ? (
-              <Btn size="sm" variant="danger" onClick={() => setConfirmStop(true)}><Icon name="stop" size={12} />停止</Btn>
+              <Btn size="sm" variant="danger" onClick={() => setConfirmStop(true)}><Icon name="stop" size={12} />{t('ex.stop')}</Btn>
             ) : null}
           </>
         ) : undefined}
@@ -212,11 +215,11 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
       <Confirm
         open={confirmStop}
         danger
-        title="停止这个工单？"
-        body="停止会撤回它的授权（Mandate）：工单结束并停止接收任何消息，之后的工作需要新的接单。"
-        confirmLabel="停止工单"
+        title={t('ex.stop.title')}
+        body={t('ex.stop.body')}
+        confirmLabel={t('ex.stop.confirm')}
         onCancel={() => setConfirmStop(false)}
-        onConfirm={() => { setConfirmStop(false); void act('已停止，授权已撤回', () => api.stop(detail.data!.id, '面板停止')) }}
+        onConfirm={() => { setConfirmStop(false); void act(t('ex.stopped'), () => api.stop(detail.data!.id, t('ex.stopped'))) }}
       />
     </>
   )
@@ -231,10 +234,10 @@ interface Step { at: string; kind?: string; who: ReactNode; text?: string; extra
  * Every fact is one the store already holds: the Trigger it came from, the Decision that accepted it, each Assignment's
  * start and end and report, every Input with how far it got, and why the Ticket ended. Nothing here is inferred.
  */
-function storyOf(ticket: TicketDetail): Step[] {
+function storyOf(ticket: TicketDetail, t: (key: MessageKey, vars?: Vars) => string): Step[] {
   const story: Step[] = [{
     at: ticket.origin.at, kind: 'trigger',
-    who: <>触发 · <b style={{ color: 'var(--fg-2)' }}>{ticket.origin.actor}</b>@{ticket.origin.source}
+    who: <>{t('ex.story.trigger')} · <b style={{ color: 'var(--fg-2)' }}>{ticket.origin.actor}</b>@{ticket.origin.source}
       {ticket.origin.thread ? ` · ${ticket.origin.thread}` : ''}</>,
     text: ticket.origin.text,
   }]
@@ -242,40 +245,40 @@ function storyOf(ticket: TicketDetail): Step[] {
     const decision = ticket.decision
     story.push({
       at: decision.at, kind: decision.kind,
-      who: <>决定 · {decisionLabel[decision.kind] ?? decision.kind}
-        {decision.rules.length ? ` · 命中规则 ${decision.rules.join('、')}` : ''}</>,
+      who: <>{t('ex.story.decision')} · {decisionLabel[decision.kind] ?? decision.kind}
+        {decision.rules.length ? t('ex.story.matched', { rules: decision.rules.join(t('list.separator')) }) : ''}</>,
       text: reasonZh(decision),
     })
   }
   for (const assignment of ticket.assignments.slice().reverse()) {
-    story.push({ at: assignment.createdAt, kind: 'assignment', who: '派工 · 创建' })
-    if (assignment.startedAt) story.push({ at: assignment.startedAt, kind: 'assignment', who: 'worker 开始这一轮' })
+    story.push({ at: assignment.createdAt, kind: 'assignment', who: t('ex.story.assignment') })
+    if (assignment.startedAt) story.push({ at: assignment.startedAt, kind: 'assignment', who: t('ex.story.started') })
     if (assignment.report) {
       story.push({
         at: assignment.report.at, kind: `report-${assignment.report.state}`,
-        who: `报告 · ${reportLabel[assignment.report.state] ?? assignment.report.state}`,
+        who: t('ex.story.report', { state: reportLabel[assignment.report.state] ?? assignment.report.state }),
         text: assignment.report.summary,
       })
     }
     if (assignment.endedAt) {
-      story.push({ at: assignment.endedAt, kind: 'assignment', who: `本轮结束${assignment.endedReason ? ` · ${assignment.endedReason}` : ''}` })
+      story.push({ at: assignment.endedAt, kind: 'assignment', who: t('ex.story.turnEnded', { reason: assignment.endedReason ? ` · ${assignment.endedReason}` : '' }) })
     }
   }
   for (const input of ticket.inputs) {
     story.push({
       at: input.at, kind: 'input',
-      who: <>输入 · {labelForInput(input.kind)}{input.human ? ' · 人' : ''}{input.context ? ' · 仅上下文' : ''}
-        {input.undelivered ? ' · 待投递' : ''}{input.readAt === null ? ' · 已投递未读' : ''}{input.readAt ? ' · 已读' : ''}</>,
+      who: <>{t('ex.story.input', { kind: inputLabel(input.kind) })}{input.human ? t('tg.suffix.person') : ''}{input.context ? t('ex.story.marker.context') : ''}
+        {input.undelivered ? t('ex.story.marker.undelivered') : ''}{input.readAt === null ? t('ex.story.marker.deliveredUnread') : ''}{input.readAt ? t('ex.story.marker.read') : ''}</>,
       text: input.text,
       extras: (
         <>
-          {input.note ? <div className="tl-note">路由备注：{input.note}</div> : null}
+          {input.note ? <div className="tl-note">{t('ex.story.routeNote', { note: input.note })}</div> : null}
           {input.kind === 'policy-changed' ? (
             <div className="tl-note warn">
-              策略从 {(input.from ?? '').slice(0, 6)} 变为 {(input.to ?? '').slice(0, 6)}
-              {input.effect?.rules?.length ? `：规则${input.effect.rules.map(rule => `${rule.name}(${rule.change === 'disabled' ? '已停用' : '已修改'})`).join('、')}` : ''}
-              {input.effect?.proactive === false ? '；推断类工作不再被接单' : ''}
-              {input.effect?.requesterAllowed === false ? '；发起人已无权限' : ''}
+              {t('ex.story.policyFromTo', { from: (input.from ?? '').slice(0, 6), to: (input.to ?? '').slice(0, 6) })}
+              {input.effect?.rules?.length ? t('ex.story.policyRules', { rules: input.effect.rules.map(rule => t('ex.story.policyRule', { name: rule.name, change: rule.change === 'disabled' ? t('ex.rule.disabled') : t('ex.rule.changed') })).join(t('list.separator')) }) : ''}
+              {input.effect?.proactive === false ? t('ex.story.proactiveOff') : ''}
+              {input.effect?.requesterAllowed === false ? t('ex.story.requesterOff') : ''}
             </div>
           ) : null}
         </>
@@ -285,7 +288,7 @@ function storyOf(ticket: TicketDetail): Step[] {
   if (ticket.ended) {
     story.push({
       at: ticket.ended.at, kind: `end-${ticket.ended.outcome}`,
-      who: `结束 · ${outcomeLabel[ticket.ended.outcome] ?? ticket.ended.outcome} · 由${ticket.ended.by === 'human' ? '人' : '执行器'}`,
+      who: t('ex.story.end', { outcome: outcomeLabel[ticket.ended.outcome] ?? ticket.ended.outcome, by: ticket.ended.by === 'human' ? t('ex.by.human') : t('ex.by.executor') }),
       text: ticket.ended.reason,
     })
   }
@@ -295,11 +298,12 @@ function storyOf(ticket: TicketDetail): Step[] {
 function TicketDetailView({ ticket, notify, onChanged }: {
   ticket: TicketDetail; notify: (text: string, error?: boolean) => void; onChanged: () => void
 }) {
+  const { t } = useLocale()
   const [note, setNote] = useState('')
   const report = ticket.assignments.find(assignment => assignment.report)?.report
-  const story = storyOf(ticket)
+  const story = storyOf(ticket, t)
   const actSlot = async (thread: string) => {
-    try { await api.closeThread(thread, 'closed'); notify('线程已关闭'); onChanged() } catch (error) { notify(String(error), true) }
+    try { await api.closeThread(thread, 'closed'); notify(t('ex.threadClosed')); onChanged() } catch (error) { notify(String(error), true) }
   }
 
   return (
@@ -308,26 +312,26 @@ function TicketDetailView({ ticket, notify, onChanged }: {
         <div className="tl-note warn">
           <b>{stageLabel(ticket.stage)}</b>
           {' · '}
-          {ticket.question ?? (ticket.report?.state === 'ready' ? ticket.report.summary : ticket.deliveryError ?? ticket.report?.summary ?? '等待人工')}
+          {ticket.question ?? (ticket.report?.state === 'ready' ? ticket.report.summary : ticket.deliveryError ?? ticket.report?.summary ?? t('ex.waitingPerson'))}
         </div>
       ) : null}
 
-      <div className="section-title"><h3>授权</h3><span className="hint">工单凭什么可以做、能做到哪</span></div>
+      <div className="section-title"><h3>{t('ex.mandate.title')}</h3><span className="hint">{t('ex.mandate.hint')}</span></div>
       <div className="defs">
-        <dt>受理方式</dt><dd>{viaLabel[ticket.mandate.basis.via] ?? ticket.mandate.basis.via}
+        <dt>{t('ex.mandate.via')}</dt><dd>{viaLabel[ticket.mandate.basis.via] ?? ticket.mandate.basis.via}
           {ticket.mandate.basis.addressed ? ` · ${ticket.mandate.basis.addressed}` : ''}
-          {ticket.mandate.basis.cell ? ` · 单元格 ${ticket.mandate.basis.cell}` : ''}
-          {ticket.mandate.basis.row ? ` · 范围 ${ticket.mandate.basis.row}` : ''}
+          {ticket.mandate.basis.cell ? t('ex.mandate.cell', { cell: ticket.mandate.basis.cell }) : ''}
+          {ticket.mandate.basis.row ? t('ex.mandate.row', { row: ticket.mandate.basis.row }) : ''}
         </dd>
-        <dt>强度</dt><dd>{ticket.mandate.strength === 'explicit' ? '明确（名单内点名的请求）' : '推断（按规则产生）'}</dd>
-        <dt>范围</dt><dd><Prose>{ticket.mandate.scope}</Prose></dd>
-        <dt>命中规则</dt><dd>{ticket.mandate.basis.rules?.length ? ticket.mandate.basis.rules.join('、') : '—'}</dd>
-        <dt>策略版本</dt><dd className="mono">{ticket.mandate.policyVersion}</dd>
-        <dt>发起人</dt><dd>{ticket.mandate.actor.id} <span className="faint">@{ticket.mandate.actor.source}</span></dd>
-        <dt>原消息</dt><dd><Prose>{ticket.origin.text}</Prose></dd>
+        <dt>{t('ex.mandate.strength')}</dt><dd>{ticket.mandate.strength === 'explicit' ? t('ex.mandate.explicit') : t('ex.mandate.inferred')}</dd>
+        <dt>{t('ex.mandate.scope')}</dt><dd><Prose>{ticket.mandate.scope}</Prose></dd>
+        <dt>{t('ex.mandate.rules')}</dt><dd>{ticket.mandate.basis.rules?.length ? ticket.mandate.basis.rules.join(t('list.separator')) : '—'}</dd>
+        <dt>{t('ex.mandate.policy')}</dt><dd className="mono">{ticket.mandate.policyVersion}</dd>
+        <dt>{t('ex.mandate.actor')}</dt><dd>{ticket.mandate.actor.id} <span className="faint">@{ticket.mandate.actor.source}</span></dd>
+        <dt>{t('ex.mandate.origin')}</dt><dd><Prose>{ticket.origin.text}</Prose></dd>
         {ticket.decision ? (
           <>
-            <dt>决定</dt>
+            <dt>{t('ex.mandate.decision')}</dt>
             <dd>
               <Chip tone={ticket.decision.kind === 'accept' ? 'teal' : 'line'}>{decisionLabel[ticket.decision.kind]}</Chip>
               <span className="muted" style={{ marginLeft: 6 }}>{reasonZh(ticket.decision)}</span>
@@ -336,25 +340,25 @@ function TicketDetailView({ ticket, notify, onChanged }: {
         ) : null}
         {ticket.execution ? (
           <>
-            <dt>目录</dt><dd className="mono" style={{ fontSize: 11 }}>{ticket.execution.directory}</dd>
+            <dt>{t('ex.mandate.dir')}</dt><dd className="mono" style={{ fontSize: 11 }}>{ticket.execution.directory}</dd>
           </>
         ) : null}
       </div>
 
       {ticket.follows.length ? (
         <>
-          <div className="section-title"><h3>跟随的线程</h3><span className="hint">相当于它的结果（验收话题 / PR）</span></div>
+          <div className="section-title"><h3>{t('ex.follows.title')}</h3><span className="hint">{t('ex.follows.hint')}</span></div>
           <div className="stack tight">
             {ticket.follows.map(follow => (
               <div className="row spread rule" key={follow.thread} style={{ gap: 8 }}>
                 <span className="mono" style={{ fontSize: 11.5 }}>{follow.thread}</span>
                 <span className="row" style={{ gap: 6 }}>
-                  {follow.own ? <Chip tone="line">工单创建的</Chip> : null}
+                  {follow.own ? <Chip tone="line">{t('ex.follows.own')}</Chip> : null}
                   {follow.closed
-                    ? <Chip tone="teal">{follow.closed.outcome === 'merged' ? '已合并' : '已关闭'}</Chip>
+                    ? <Chip tone="teal">{follow.closed.outcome === 'merged' ? t('ex.follows.merged') : t('ex.follows.closed')}</Chip>
                     : <>
-                      <Chip tone="amber">等待验收</Chip>
-                      <Btn size="sm" onClick={() => void actSlot(follow.thread)}>关闭</Btn>
+                      <Chip tone="amber">{t('ex.follows.awaiting')}</Chip>
+                      <Btn size="sm" onClick={() => void actSlot(follow.thread)}>{t('ex.follows.close')}</Btn>
                     </>}
                 </span>
               </div>
@@ -363,7 +367,7 @@ function TicketDetailView({ ticket, notify, onChanged }: {
         </>
       ) : null}
 
-      <div className="section-title"><h3>来龙去脉</h3><span className="hint">触发 → 决定 → 派工 → 报告 → 结束，按时间</span></div>
+      <div className="section-title"><h3>{t('ex.story.title')}</h3><span className="hint">{t('ex.story.hint')}</span></div>
       <div className="timeline">
         {story.length ? story.map((step, index) => (
           <div key={`${step.at}-${index}`} className={`tl-row ${step.kind ? `kind-${step.kind}` : ''}`}>
@@ -375,43 +379,43 @@ function TicketDetailView({ ticket, notify, onChanged }: {
               {step.extras}
             </div>
           </div>
-        )) : <Empty title="还没有发生什么" />}
+        )) : <Empty title={t('ex.story.empty')} />}
       </div>
 
-      <div className="section-title"><h3>派工与报告</h3><span className="hint">一个工单先后可以有多次派工</span></div>
+      <div className="section-title"><h3>{t('ex.assign.title')}</h3><span className="hint">{t('ex.assign.hint')}</span></div>
       <div className="stack tight">
         {ticket.assignments.map(assignment => (
           <div key={assignment.id} className="rule" style={{ gap: 6 }}>
             <div className="head">
-              <Chip tone={assignment.live ? 'teal' : 'line'}>{assignment.state === 'running' ? '执行中' : assignment.state === 'pending' ? '待启动' : '已结束'}</Chip>
+              <Chip tone={assignment.live ? 'teal' : 'line'}>{assignment.state === 'running' ? t('ex.assign.running') : assignment.state === 'pending' ? t('ex.assign.pending') : t('ex.assign.ended')}</Chip>
               <span className="mono faint" style={{ fontSize: 10.5 }}>{assignment.id.slice(0, 10)}</span>
               <span className="spacer" />
               {assignment.report ? <Chip tone={assignment.report.state === 'ready' ? 'teal' : assignment.report.state === 'failed' || assignment.report.state === 'blocked' ? 'orange' : 'line'}>
                 {reportLabel[assignment.report.state] ?? assignment.report.state}
               </Chip> : null}
             </div>
-            {assignment.report ? <Prose>{assignment.report.summary}</Prose> : <span className="faint" style={{ fontSize: 11.5 }}>还没有报告</span>}
+            {assignment.report ? <Prose>{assignment.report.summary}</Prose> : <span className="faint" style={{ fontSize: 11.5 }}>{t('ex.assign.noReport')}</span>}
             <div className="faint" style={{ fontSize: 10.5 }}>
-              创建 {fullTime(assignment.createdAt)}
-              {assignment.startedAt ? ` · 启动 ${clockTime(assignment.startedAt)}` : ''}
-              {assignment.endedAt ? ` · 结束 ${clockTime(assignment.endedAt)}${assignment.endedReason ? `（${assignment.endedReason}）` : ''}` : ''}
+              {t('ex.assign.created', { at: fullTime(assignment.createdAt) })}
+              {assignment.startedAt ? t('ex.assign.started', { at: clockTime(assignment.startedAt) }) : ''}
+              {assignment.endedAt ? t('ex.assign.endedAt', { at: clockTime(assignment.endedAt) }) + (assignment.endedReason ? t('ex.assign.reason', { reason: assignment.endedReason }) : '') : ''}
             </div>
           </div>
         ))}
-        {!ticket.assignments.length ? <Empty title="还没有派工" /> : null}
+        {!ticket.assignments.length ? <Empty title={t('ex.assign.empty')} /> : null}
       </div>
 
-      <div className="section-title"><h3>给 worker 的一句话</h3><span className="hint">作为上下文输入，不授予任何权限</span></div>
+      <div className="section-title"><h3>{t('ex.note.title')}</h3><span className="hint">{t('ex.note.hint')}</span></div>
       <div className="field">
-        <textarea value={note} onChange={event => setNote(event.target.value)} placeholder="例如：另一个工单发现同一处的样式问题，参考它的结论。" />
+        <textarea value={note} onChange={event => setNote(event.target.value)} placeholder={t('ex.note.placeholder')} />
         <div className="row">
           <Btn size="sm" disabled={!note.trim() || !!ticket.ended} onClick={async () => {
-            try { await api.note(ticket.id, note.trim()); setNote(''); notify('已作为上下文发送'); onChanged() } catch (error) { notify(String(error), true) }
-          }}>发送备注</Btn>
+            try { await api.note(ticket.id, note.trim()); setNote(''); notify(t('ex.note.sent')); onChanged() } catch (error) { notify(String(error), true) }
+          }}>{t('ex.note.send')}</Btn>
           {report?.state === 'ready' ? (
             <Btn size="sm" onClick={async () => {
-              try { await api.reply(ticket.id, `结果：${report.summary}`); notify('已回复到原对话') } catch (error) { notify(String(error), true) }
-            }}>把结果回复到原对话</Btn>
+              try { await api.reply(ticket.id, `${t('ex.result.prefix')}${report.summary}`); notify(t('ex.result.replied')) } catch (error) { notify(String(error), true) }
+            }}>{t('ex.result.reply')}</Btn>
           ) : null}
         </div>
       </div>
@@ -419,8 +423,6 @@ function TicketDetailView({ ticket, notify, onChanged }: {
   )
 }
 
-const labelForInput = (kind: string): string => ({
-  trigger: '触发', 'policy-changed': '策略变更', resumed: '恢复', text: '文本', note: '备注',
-}[kind] ?? kind)
+// inputLabel lives in ui.tsx with the rest of the domain glossary.
 
 void Card

@@ -12,10 +12,11 @@ import { join } from 'node:path'
 import { en } from '../src/web/locales/en.ts'
 import { zh } from '../src/web/locales/zh.ts'
 
-/** Panel files that still hold Chinese copy. Deleting a line is how a page moves out of this list. */
-const NOT_YET_MIGRATED = [
-  'pages/execution.tsx',
-]
+/**
+ * Panel files that still hold Chinese copy. Empty: every page is migrated. Deleting a line is how a page moves out of this
+ * list, so a page added later is either translated or named here — never silently Chinese in English mode.
+ */
+const NOT_YET_MIGRATED: string[] = []
 
 /**
  * `ui.tsx` is the domain glossary: what a Decision's reason, a stage, a rule match and an event kind are called. Those are

@@ -84,6 +84,11 @@ export function stageTone(stage: Stage): 'person' | 'working' | 'idle' | 'ended'
 export const decisionLabel: Record<string, string> = { accept: '接单', ignore: '忽略', stop: '停止', unavailable: '未完成' }
 
 /** The system's own narration, one line per event kind. Domain vocabulary, like the labels above. */
+/** What kind of thing reached a Ticket, in its own words. */
+export const inputLabel = (kind: string): string => ({
+  trigger: '触发', 'policy-changed': '策略变更', resumed: '恢复', text: '文本', note: '备注',
+}[kind] ?? kind)
+
 export const eventLabel: Record<string, string> = {
   'trigger.received': '收到触发',
   'eval.started': '开始研判',
