@@ -18,7 +18,6 @@ const NOT_YET_MIGRATED = [
   'pages/execution.tsx',
   'pages/settings.tsx',
   'pages/source.tsx',
-  'pages/trigger.tsx',
 ]
 
 /**

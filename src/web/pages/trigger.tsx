@@ -3,19 +3,11 @@ import { useEffect, useState } from 'react'
 import { api, useQuery } from '../api.ts'
 import type { PageProps } from '../page.ts'
 import { ago, Btn, Card, CardHead, Chip, Dot, Empty, Icon, Segmented, clockTime, decisionLabel, fullTime, reasonZh, strengthLabel } from '../ui.tsx'
+import { useLocale } from '../locale.tsx'
 import type { TriggerRow } from '../types.ts'
 
-/** A Trigger's row combines the event and what the domain did with it, because the second half is the answer. */
-function disposition(trigger: TriggerRow): { label: string; tone?: 'teal' | 'orange' | 'amber' | 'red' | 'line' } {
-  if (trigger.filtered) return { label: `来源过滤：${trigger.filtered}`, tone: 'red' }
-  if (trigger.fanout.length && trigger.owned) return { label: `到达 ${trigger.fanout.length} 个工单 · 由 worker 决定`, tone: 'teal' }
-  if (trigger.fanout.length) return { label: `到达 ${trigger.fanout.length} 个工单，同时进入研判`, tone: 'amber' }
-  if (trigger.decisionId) return { label: '已研判', tone: 'line' }
-  if (trigger.evalId) return { label: '研判中', tone: 'amber' }
-  return { label: '排队等待研判', tone: 'line' }
-}
-
 export function TriggerPage({ param, go, notify }: PageProps) {
+  const { t } = useLocale()
   const [filter, setFilter] = useState<'new' | 'subscribed' | 'evaluating' | 'all'>('new')
   const threads = useQuery(() => api.threads(filter), [filter], 4_000)
   const [selected, setSelected] = useState<string | undefined>(param)
@@ -28,28 +20,38 @@ export function TriggerPage({ param, go, notify }: PageProps) {
   const detail = useQuery(
     () => selected ? api.thread(selected) : Promise.resolve(undefined), [selected], 3_000)
 
+  /** A Trigger's row combines the event and what the domain did with it, because the second half is the answer. */
+  const disposition = (trigger: TriggerRow): { label: string; tone?: 'teal' | 'orange' | 'amber' | 'red' | 'line' } => {
+    if (trigger.filtered) return { label: t('tg.filtered', { reason: trigger.filtered }), tone: 'red' }
+    if (trigger.fanout.length && trigger.owned) return { label: t('tg.owned', { count: trigger.fanout.length }), tone: 'teal' }
+    if (trigger.fanout.length) return { label: t('tg.fanout', { count: trigger.fanout.length }), tone: 'amber' }
+    if (trigger.decisionId) return { label: t('tg.judged'), tone: 'line' }
+    if (trigger.evalId) return { label: t('tg.judging'), tone: 'amber' }
+    return { label: t('tg.queued'), tone: 'line' }
+  }
+
   return (
     <div className="grid side-main">
       <Card>
         <CardHead
-          title="线程"
-          hint="一个线程同一时刻只跑一个研判"
+          title={t('tg.threads')}
+          hint={t('tg.threads.hint')}
           right={<span className="faint" style={{ fontSize: 11 }}>{threads.data?.total ?? 0}</span>}
         />
         <div className="card-body" style={{ paddingBottom: 8 }}>
           <Segmented
             value={filter}
             options={[
-              { value: 'new', label: '24h 新增', n: threads.data?.items.length },
-              { value: 'subscribed', label: '有订阅' },
-              { value: 'evaluating', label: '研判中' },
-              { value: 'all', label: '全部' },
+              { value: 'new', label: t('tg.filter.new'), n: threads.data?.items.length },
+              { value: 'subscribed', label: t('tg.filter.subscribed') },
+              { value: 'evaluating', label: t('tg.filter.evaluating') },
+              { value: 'all', label: t('tg.filter.all') },
             ]}
             onChange={setFilter}
           />
         </div>
         <div className="card-body tight" style={{ maxHeight: '62vh', overflow: 'auto' }}>
-          {!threads.data?.items.length ? <Empty title="没有匹配的线程" hint="换个筛选，或在来源页发一条消息" /> : null}
+          {!threads.data?.items.length ? <Empty title={t('tg.empty.threads')} hint={t('tg.empty.threads.hint')} /> : null}
           <div className="list">
             {threads.data?.items.map(thread => (
               <button key={thread.key} className={`list-row ${selected === thread.key ? 'selected' : ''}`} onClick={() => setSelected(thread.key)}>
@@ -61,7 +63,7 @@ export function TriggerPage({ param, go, notify }: PageProps) {
                   <span className="sub mono" style={{ WebkitLineClamp: 1, whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{thread.key}</span>
                 </span>
                 <span className="faint nowrap" style={{ fontSize: 10.5, paddingTop: 3 }}>
-                  {thread.subscriptions ? `${thread.subscriptions} 订阅` : '—'}
+                  {thread.subscriptions ? t('tg.subscriptions', { count: thread.subscriptions }) : '—'}
                 </span>
               </button>
             ))}
@@ -71,7 +73,7 @@ export function TriggerPage({ param, go, notify }: PageProps) {
 
       <Card>
         {!detail.data ? (
-          <div className="loading">选择左侧一个线程</div>
+          <div className="loading">{t('tg.selectThread')}</div>
         ) : (
           <>
             <CardHead
@@ -79,12 +81,12 @@ export function TriggerPage({ param, go, notify }: PageProps) {
               hint={<span className="mono">{detail.data.key}</span>}
               right={
                 <span className="row" style={{ gap: 6 }}>
-                  {detail.data.evaluating ? <Chip tone="amber">研判中 · {detail.data.evaluating.strength}</Chip> : null}
-                  {detail.data.pending.length ? <Chip tone="line">排队 {detail.data.pending.length}</Chip> : null}
+                  {detail.data.evaluating ? <Chip tone="amber">{t('tg.evaluating', { strength: detail.data.evaluating.strength })}</Chip> : null}
+                  {detail.data.pending.length ? <Chip tone="line">{t('tg.pending', { count: detail.data.pending.length })}</Chip> : null}
                   {detail.data.subscriptions.length
                     ? <Btn size="sm" variant="danger" onClick={async () => {
-                      try { await api.unsubscribe(detail.data!.key); detail.reload(); notify('已取消该线程的所有订阅') } catch (error) { notify(String(error), true) }
-                    }}>取消订阅</Btn>
+                      try { await api.unsubscribe(detail.data!.key); detail.reload(); notify(t('tg.unsubscribed')) } catch (error) { notify(String(error), true) }
+                    }}>{t('tg.unsubscribe')}</Btn>
                     : null}
                 </span>
               }
@@ -92,15 +94,15 @@ export function TriggerPage({ param, go, notify }: PageProps) {
             <div className="card-body stack">
               {detail.data.subscriptions.length ? (
                 <div className="row wrap" style={{ gap: 6 }}>
-                  <span className="faint" style={{ fontSize: 11 }}>订阅工单</span>
+                  <span className="faint" style={{ fontSize: 11 }}>{t('tg.subscribedTickets')}</span>
                   {detail.data.subscriptions.map(ticketId => (
                     <button key={ticketId} className="chip teal" onClick={() => go('execution', ticketId)} style={{ border: 0, cursor: 'pointer' }}>
                       {ticketId.slice(0, 8)}
                     </button>
                   ))}
-                  {detail.data.context.length ? <Chip tone="line">仅上下文 {detail.data.context.length}</Chip> : null}
+                  {detail.data.context.length ? <Chip tone="line">{t('tg.contextCount', { count: detail.data.context.length })}</Chip> : null}
                 </div>
-              ) : <div className="faint" style={{ fontSize: 11.5 }}>没有工单订阅这个线程：这里的消息只会进入研判。</div>}
+              ) : <div className="faint" style={{ fontSize: 11.5 }}>{t('tg.noSubscribers')}</div>}
 
               <div className="sep" />
               <div className="timeline">
@@ -114,26 +116,26 @@ export function TriggerPage({ param, go, notify }: PageProps) {
                       <div className="tl-body">
                         <div className="who">
                           <b style={{ color: 'var(--fg-2)' }}>{trigger.actor}</b>
-                          {trigger.human ? ' · 人' : ' · 机器人'}
-                          {trigger.addressed ? ` · 点名(${trigger.addressed})` : ''}
+                          {trigger.human ? t('tg.suffix.person') : t('tg.suffix.bot')}
+                          {trigger.addressed ? t('tg.suffix.addressed', { how: trigger.addressed }) : ''}
                           {' · '}{ago(trigger.at)}
                           <span className="mono" style={{ marginLeft: 8, color: 'var(--fg-faint)' }}>{trigger.id.slice(0, 8)}</span>
                         </div>
                         <div className="text">{trigger.text}</div>
                         <div className="row wrap" style={{ gap: 6, marginTop: 6 }}>
                           {!decision ? <Chip tone={state.tone}>{state.label}</Chip> : null}
-                          {trigger.context?.length ? <Chip tone="line">仅上下文</Chip> : null}
+                          {trigger.context?.length ? <Chip tone="line">{t('tg.contextOnly')}</Chip> : null}
                           {trigger.handbacks?.map(handback => (
-                            <Chip key={handback.ticketId} tone="violet">已退回：{handback.reason}</Chip>
+                            <Chip key={handback.ticketId} tone="violet">{t('tg.handback', { reason: handback.reason })}</Chip>
                           ))}
                           {!trigger.filtered && !trigger.evalId && !trigger.fanout.length ? (
                             <Btn size="sm" variant="ghost" onClick={async () => {
                               try {
                                 const result = await api.reevaluate(trigger.id)
-                                notify(result.queued ? '已重新排队研判' : '该触发已在研判中')
+                                notify(result.queued ? t('tg.requeued') : t('tg.alreadyJudging'))
                                 detail.reload()
                               } catch (error) { notify(String(error), true) }
-                            }}>再次研判</Btn>
+                            }}>{t('tg.reevaluate')}</Btn>
                           ) : null}
                         </div>
                         {decision ? (
@@ -141,10 +143,10 @@ export function TriggerPage({ param, go, notify }: PageProps) {
                             <b>{decisionLabel[decision.kind]}</b>
                             {' · '}{strengthLabel(decision.strength)}
                             {' · '}{reasonZh(decision)}
-                            {decision.rules.length ? <> {' · '}命中 {decision.rules.join('、')}</> : null}
+                            {decision.rules.length ? <> {' · '}{t('tg.matched', { rules: decision.rules.join(t('list.separator')) })}</> : null}
                             {decision.ticketId ? (
                               <button className="chip teal" style={{ border: 0, marginLeft: 6, cursor: 'pointer' }}
-                                onClick={() => go('execution', decision.ticketId!)}>工单 {decision.ticketId.slice(0, 8)}</button>
+                                onClick={() => go('execution', decision.ticketId!)}>{t('tg.ticket', { id: decision.ticketId.slice(0, 8) })}</button>
                             ) : null}
                           </div>
                         ) : null}
@@ -152,13 +154,13 @@ export function TriggerPage({ param, go, notify }: PageProps) {
                     </div>
                   )
                 })}
-                {!detail.data.triggers.length ? <Empty title="这个线程还没有触发" /> : null}
+                {!detail.data.triggers.length ? <Empty title={t('tg.empty.triggers')} /> : null}
               </div>
 
               {detail.data.decisions.length ? (
                 <>
                   <div className="sep" />
-                  <div className="section-title"><h3>决定历史</h3><span className="hint">{detail.data.decisions.length} 条</span></div>
+                  <div className="section-title"><h3>{t('tg.decisionHistory')}</h3><span className="hint">{t('tg.count', { count: detail.data.decisions.length })}</span></div>
                   <div className="history">
                     {detail.data.decisions.slice().reverse().map(decision => (
                       <div key={decision.id} className="h">
@@ -175,7 +177,7 @@ export function TriggerPage({ param, go, notify }: PageProps) {
               ) : null}
             </div>
             <div className="card-foot">
-              线程的元数据由来源维护：{Object.entries(detail.data.meta).slice(0, 3).map(([key, value]) => `${key}=${String(value)}`).join(' · ')}
+              {t('tg.metaNote', { meta: Object.entries(detail.data.meta).slice(0, 3).map(([key, value]) => `${key}=${String(value)}`).join(' · ') })}
             </div>
           </>
         )}
