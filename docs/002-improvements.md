@@ -318,3 +318,26 @@ diff <(ls /path/to/dsh-proto/src/core) <(ls src/core)
 留空保留 / `null` 清除、看板配置的研判者真的被调用（stub provider 收到请求并产生决定）、
 worker 端点真的出现在子进程环境里。另在真实浏览器上核对：面板保存后研判者立即变为
 `llm · stub-model · 看板配置`，清除密钥后回退 `heuristic`，刷新后密钥输入框仍为空。
+
+## 11. 模型调用改用官方 `openai` SDK
+
+原先 judge（`assessor.ts`）与 worker（`worker/openai.ts`）各写了一份 chat-completions，问题有三：重复实现、
+worker 那条**没有超时**、429 与错误信息全靠自己拼。现在两处都走官方 SDK，`baseURL` 指向任意 OpenAI 兼容网关
+（包括现在用的本地网关），换厂商不改协议。
+
+四个决定，写在这里以便后来者不要"顺手改回去"：
+
+| 决定 | 理由 |
+|---|---|
+| judge 用 `maxRetries: 0` | 重试在**持久化 effect 层**（`assessment` 2s→60s 退避，跨重启有效）。进程内再重试会两次吃掉 Eval 的 120s 期限，然后同样失败 |
+| worker 用 `maxRetries: 1` + 120s 超时 | 一个回合没有域层死线，中途一次连接重置值得重试；停止靠执行器的 abort，不靠时钟 |
+| 域层继续校验模型输出 | schema 只管形状；"每条启用规则恰好判一次"仍由域层拒绝（这次实测就拒过一次） |
+| `ASSESS_SCHEMA` 的 `as unknown as` 收成具名常量 | `as const` 是深度只读，SDK 要可变 `Record`；cast 只擦掉 `readonly`，附 `SAFETY:` 说明 |
+
+**没有替换的**：GitHub（`@octokit` 未引入，`X-Hub-Signature-256` 签名校验仍是生产缺口）、hook sink、
+面板与 CLI 的 `fetch` 封装。它们都不涉及模型协议，换库收益低。
+
+**代价**：打破了"零运行时依赖"的定位，README 已如实改写。
+
+**证据**：54 个测试全绿（stub provider 驱动的是 SDK 路径，不是旧的手写路径）；真实网关端到端跑通——研判判出
+accept 并给了中文理由，worker（GLM）改了演示仓库第 9 行、自己 `grep` 确认后写报告，`git diff` 为 1 增 1 删。

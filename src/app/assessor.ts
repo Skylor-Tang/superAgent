@@ -11,6 +11,9 @@
  */
 import type { Assessor, Candidate } from '../core/ports.ts'
 import { assessmentOutcome, type Assessment, type RuleAssessment, type Settings } from './policy.ts'
+import OpenAI from 'openai'
+import type { ChatCompletion } from 'openai/resources/chat/completions'
+import { modelCallError } from './model.ts'
 import type { EngineForMainSession } from '../core/engine.ts'
 import type { Effects } from './effects.ts'
 import type { HealthBoard } from './health.ts'
@@ -133,9 +136,24 @@ const ASSESS_SCHEMA = {
   },
 } as const
 
+/**
+ * SAFETY: `ASSESS_SCHEMA` is a JSON Schema literal declared `as const`, so TypeScript sees it as deeply readonly while the
+ * SDK's parameter asks for a mutable `Record<string, unknown>`. The cast erases only `readonly`: the schema is not built
+ * from input, nothing mutates it, and the JSON sent is the same one the strict `response_format` has always carried.
+ */
+const ASSESS_SCHEMA_FOR_SDK = ASSESS_SCHEMA as unknown as Record<string, unknown>
+
 /** A judge that asks an OpenAI-compatible chat completion, with a strict JSON schema. */
 export function llmJudge(config: LlmConfig, options: { prompts?: () => PromptSet; timeoutMs?: number } = {}): Judge {
-  const timeoutMs = options.timeoutMs ?? 60_000
+  const client = new OpenAI({
+    apiKey: config.apiKey,
+    baseURL: config.baseUrl,
+    // One call inside 60s: the Eval's own timeout is 120s, and a call that outlives it makes its own retry pointless.
+    timeout: options.timeoutMs ?? 60_000,
+    // The durable effect layer is what retries a judgement, with backoff that survives a restart. Retrying here as well
+    // would spend the Eval's deadline twice and still record the same failure.
+    maxRetries: 0,
+  })
   return {
     name: 'llm',
     model: config.model,
@@ -152,31 +170,31 @@ export function llmJudge(config: LlmConfig, options: { prompts?: () => PromptSet
           at: trigger.at, text: trigger.text,
         })),
       }
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), timeoutMs)
+      let completion: ChatCompletion
       try {
-        const response = await fetch(`${config.baseUrl.replace(/\/$/, '')}/chat/completions`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', authorization: `Bearer ${config.apiKey}` },
-          body: JSON.stringify({
-            model: config.model,
-            temperature: 0,
-            response_format: { type: 'json_schema', json_schema: { name: 'assessment', strict: true, schema: ASSESS_SCHEMA } },
-            messages: [
-              // The instruction and the team's sections come from the prompt files, so editing a file changes the judge.
-              { role: 'system', content: systemMessage(options.prompts?.() ?? DEFAULT_PROMPTS) },
-              { role: 'user', content: JSON.stringify(payload) },
-            ],
-          }),
-          signal: controller.signal,
+        completion = await client.chat.completions.create({
+          model: config.model,
+          temperature: 0,
+          response_format: {
+            type: 'json_schema',
+            json_schema: { name: 'assessment', strict: true, schema: ASSESS_SCHEMA_FOR_SDK },
+          },
+          messages: [
+            // The instruction and the team's sections come from the prompt files, so editing a file changes the judge.
+            { role: 'system', content: systemMessage(options.prompts?.() ?? DEFAULT_PROMPTS) },
+            { role: 'user', content: JSON.stringify(payload) },
+          ],
         })
-        if (!response.ok) throw new Error(`The assessment provider answered ${response.status}`)
-        const body = await response.json() as { choices?: { message?: { content?: string } }[] }
-        const content = body.choices?.[0]?.message?.content
-        if (!content) throw new Error('The assessment provider returned no content')
+      } catch (error) {
+        throw modelCallError(error, '研判')
+      }
+      const content = completion.choices[0]?.message?.content
+      if (!content) throw new Error('研判失败：模型没有返回内容')
+      try {
+        // The shape is the schema's job; whether the answer is *allowed* is the domain's, and it checks that separately.
         return JSON.parse(content) as Assessment
-      } finally {
-        clearTimeout(timer)
+      } catch {
+        throw new Error(`研判失败：模型返回的不是 JSON（${content.slice(0, 120)}）`)
       }
     },
   }
@@ -193,7 +211,6 @@ export class MasterAssessor implements Assessor {
   private readonly settings: () => Settings
   private readonly judge: () => Judge
   private readonly health: HealthBoard
-  private readonly now: () => string
 
   constructor(options: {
     effects: Effects
@@ -201,14 +218,12 @@ export class MasterAssessor implements Assessor {
     settings: () => Settings
     judge: () => Judge
     health: HealthBoard
-    now?: () => string
   }) {
     this.effects = options.effects
     this.engine = options.engine()
     this.settings = options.settings
     this.judge = options.judge
     this.health = options.health
-    this.now = options.now ?? (() => new Date().toISOString())
     this.effects.register('assessment', {
       concurrency: 4, backoffMs: 2_000, maxMs: 60_000,
       handler: payload => this.assess((payload as { evalId: string }).evalId),

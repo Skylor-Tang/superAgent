@@ -99,7 +99,7 @@ export class Runtime {
     })
     this.assessor = new MasterAssessor({
       effects: this.effects, engine: () => this.engine, settings: () => this.settings.current(), judge: () => this.judge,
-      health: this.health, ...options.now ? { now: options.now } : {},
+      health: this.health,
     })
     this.router = new Router(this.engine, this.store)
     this.passes = new Passes(this.engine, this.router, this.health)

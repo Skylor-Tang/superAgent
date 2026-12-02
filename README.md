@@ -4,7 +4,8 @@
 
 原仓库 [deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype) 是 DeepSeek Harness 的插件，
 依赖一个闭源宿主。这里把它的**领域规则**完整复现成一个可以真正跑起来、点得动、读得懂的单进程系统：
-零运行时依赖（Node 原生 `node:sqlite` + 原生 HTTP）、21 个领域测试、一个六页的控制台。
+一个运行时依赖（官方 `openai` SDK，只用于研判与 worker 的模型调用）、Node 原生 `node:sqlite` 与原生 HTTP、
+54 个测试、一个六页的控制台。
 
 ![总览](docs/shots/overview.png)
 
