@@ -30,6 +30,22 @@ npm start
 
 状态目录默认 `./.superagent`（`SUPERAGENT_STATE_DIR` 可改），里面一个 SQLite 文件与每个工单一个工作目录。
 
+### 不开面板也能干活：`sa`
+
+```bash
+./bin/sa status                          # 规则版本、模式、槽位、健康
+./bin/sa mode auto                       # observe → auto，开始真的开工单
+./bin/sa say --mention "@agent 请修复标题的错别字"
+./bin/sa decisions                       # 看判了什么、为什么
+./bin/sa tickets                         # 开着的工单
+./bin/sa ticket <id>                     # 一张工单：阶段、授权、每轮、输入
+./bin/sa answer <id> "确认可以"
+./bin/sa stop <id> --reason "方向不对"
+```
+
+`sa` 只是 HTTP API 的一层薄封装（`SUPERAGENT_URL` 改地址，`--json` 输出原始负载），没有自己的状态，
+面板看到什么它就看到什么。`./bin/sa help` 列出全部命令。
+
 ## 三十秒看懂这条闭环
 
 1. 打开面板 → **来源** → 在「综合讨论」里发一条：`@superagent 请修复页脚「隐私政策」链接的错别字`
