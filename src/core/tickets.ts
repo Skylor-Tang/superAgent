@@ -1,4 +1,5 @@
 /** Tickets: their lifecycle from an accept to their end, their Subscriptions and their Inputs. */
+import { DOMAIN_CAPS, truncateWords } from './caps.ts'
 import { UserError } from './errors.ts'
 import { latestAssignment, liveTicket, readUntil, runningAssignment, settled, threadKey, waitsForPerson,
   type Assignment, type ChannelRef, type Evaluation, type Follow, type Mandate, type PolicyEffect, type ThreadRef, type Ticket,
@@ -439,7 +440,8 @@ export class Tickets extends EnginePart {
     const ticket = this.require(ticketId)
     if (!liveTicket(ticket)) throw new UserError('ticketEnded')
     const at = this.now()
-    this.addInput(ticket, { id: key('input', ticketId, 'note', at, text), kind: 'note', text, at })
+    const note = truncateWords(text, DOMAIN_CAPS.noteWords)
+    this.addInput(ticket, { id: key('input', ticketId, 'note', at, note), kind: 'note', text: note, at })
     return this.require(ticketId)
   }
 

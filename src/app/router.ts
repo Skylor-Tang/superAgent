@@ -8,6 +8,7 @@
  */
 import { followupOwners } from '../core/model.ts'
 import type { EngineForMainSession } from '../core/engine.ts'
+import { LIMITS } from './limits.ts'
 import type { Store } from './store.ts'
 
 const STOP = /(^|[\s，。,.!！])(停|停一下|停止|停下来|别做了|先别做|不用了|算了|stop|cancel|abort)([\s，。,.!！]|$)/i
@@ -19,6 +20,15 @@ export class Router {
   constructor(engine: EngineForMainSession, store: Store) {
     this.engine = engine
     this.store = store
+  }
+
+  /**
+   * The Triggers one pass may hand to the main Session: at most `LIMITS.routeItems`, the prototype's
+   * `orchestrator_route` rule that one routing call carries 1–20 decisions. A burst leaves the rest queued for the next
+   * pass rather than letting a single pass fan out without bound.
+   */
+  take(triggerIds: readonly string[]): string[] {
+    return triggerIds.slice(0, LIMITS.routeItems)
   }
 
   /**

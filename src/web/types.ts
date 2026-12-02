@@ -61,6 +61,8 @@ export interface TriggerRow {
   human: boolean
   addressed?: string
   text: string
+  /** The Trigger's full text length, so a paged row can say how much it is holding back. */
+  chars: number
   at: string
   filtered?: string
   evalId?: string

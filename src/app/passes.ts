@@ -64,8 +64,10 @@ export class Passes {
 
   /** Let the main Session route the Triggers that arrived since the last pass, now that their transaction committed. */
   private drainQueue(): void {
-    while (this.queue.length) {
-      const triggerId = this.queue.shift()!
+    const batch = this.router.take(this.queue)
+    if (!batch.length) return
+    this.queue.splice(0, batch.length)
+    for (const triggerId of batch) {
       try {
         this.router.consider(triggerId)
       } catch (error) {

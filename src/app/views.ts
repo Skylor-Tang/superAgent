@@ -8,6 +8,7 @@ import { followupOwners, latestAssignment, latestReport, liveTicket, ticketOutco
   from '../core/model.ts'
 import { ticketStage, canRetry, type TicketStage } from '../core/stage.ts'
 import { reasonText } from '../core/reasons.ts'
+import { LIMITS } from './limits.ts'
 import type { Runtime } from './runtime.ts'
 import type { Health } from './health.ts'
 import type { Receipt } from './store.ts'
@@ -68,6 +69,8 @@ export interface TriggerRow {
   human: boolean
   addressed?: string
   text: string
+  /** The Trigger's full text length, so a paged row can say how much it is holding back. */
+  chars: number
   at: string
   filtered?: string
   evalId?: string
@@ -78,8 +81,13 @@ export interface TriggerRow {
   owned: boolean
 }
 
-const threadLabel = (thread: Thread | undefined, key: string): string => {
-  const meta = thread?.meta ?? {}
+/**
+ * One page of a resource's text: a Trigger's text is read at most `LIMITS.textPage` characters at a time, and the row
+ * carries its full length so the panel can say how much of it is shown.
+ */
+const page = (text: string): string => text.length > LIMITS.textPage ? text.slice(0, LIMITS.textPage) : text
+
+const threadLabel = (thread: Thread | undefined, key: string): string => {  const meta = thread?.meta ?? {}
   const label = meta.label ?? meta.room ?? meta.thread
   return typeof label === 'string' && label ? label : key
 }
@@ -142,7 +150,8 @@ export function createViews(runtime: Runtime) {
       actor: trigger.actor.id,
       human: trigger.human,
       ...trigger.addressed ? { addressed: trigger.addressed } : {},
-      text: trigger.text,
+      text: page(trigger.text),
+      chars: trigger.text.length,
       at: trigger.at,
       ...disposition?.filtered ? { filtered: reasonText(disposition.filtered) } : {},
       ...disposition?.evalId ? { evalId: disposition.evalId } : {},

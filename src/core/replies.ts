@@ -1,4 +1,5 @@
 /** Replies: the Engine's own messages to Channels, each by the rule that allows it. */
+import { DOMAIN_CAPS, truncateWords } from './caps.ts'
 import { UserError } from './errors.ts'
 import { latestAssignment, liveTicket, ticketOutcome, type Trigger } from './model.ts'
 import type { ReplyStatus } from './ports.ts'
@@ -37,7 +38,8 @@ export class Replies extends EnginePart {
   /** Queue the acknowledgement an accept carries where the message that started the Ticket was written. */
   acknowledgeAccepted(ticketId: string, trigger: Trigger, text: string): void {
     if (trigger.channel && trigger.human) {
-      this.options.outbox.send({ id: key('ack', trigger.id), channel: trigger.channel, text, kind: 'acknowledgement', ticketId })
+      const capped = truncateWords(text, DOMAIN_CAPS.acknowledgementWords)
+      this.options.outbox.send({ id: key('ack', trigger.id), channel: trigger.channel, text: capped, kind: 'acknowledgement', ticketId })
     }
   }
 
@@ -52,7 +54,8 @@ export class Replies extends EnginePart {
     if (!trigger.channel || !trigger.human) throw new UserError('ackNoChannel')
     const id = key('ack', trigger.id)
     const before = this.options.outbox.status(id)
-    this.options.outbox.send({ id, channel: trigger.channel, text: request.text, kind: 'acknowledgement', ticketId: ticket.id })
+    const text = truncateWords(request.text, DOMAIN_CAPS.acknowledgementWords)
+    this.options.outbox.send({ id, channel: trigger.channel, text, kind: 'acknowledgement', ticketId: ticket.id })
     this.recordTakeUp(ticket.id, trigger.id)
     return { id, status: before ?? 'pending', reused: before !== undefined }
   }
