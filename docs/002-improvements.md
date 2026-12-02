@@ -362,3 +362,29 @@ accept 并给了中文理由，worker（GLM）改了演示仓库第 9 行、自�
 **证据** `tests/sources.spec.ts` 3 项：每个已注册 kind 的默认值自身必须能通过自己的 `validate`、并至少给出一个接收范围；
 删掉 `source:github` 块后重启必须把它补回来且 `problem` 为空；已配置的块重启后不被覆盖。
 第 2 项在去掉 `ensureSourceBlocks()` 调用时会失败（已验证）。
+
+## 13. 模型输出不合规时，先问一次再记给人
+
+线上出现的现象：一句「你当前的工作目录是哪个」在研判页变成 `未完成 · llm: Exactly one assessment for every enabled rail…`
+（原话见 `policy.ts`），并且健康里堆着 `Eval … has finished or a later eval replaced it`。这是两件事。
+
+**第一件：域层拒绝了模型的输出。** 契约要求每条启用规则各判一次，模型返回的 `rule_assessments` 没覆盖全部三条
+（copy / visual / test）。原因是旧的 schema 只约束「是数组、元素形状对」，不约束条数——而网关普遍不严格执行
+`strict`，光靠 schema 挡不住。
+
+**第二件：拒绝之后还在重试。** `assess()` 先记录 `unavailable`、再 `throw`，effect 层于是按退避重试；但这次 Eval
+已经被决定了，重试必然撞上上面的报错——纯粹的噪音与浪费，重试永远不可能成功。
+
+修法三处，按顺序：
+
+| 改动 | 做法 |
+|---|---|
+| 把违约变成可区分的错误 | 新增 `AssessmentRefused`（`policy.ts`），`assessmentOutcome` 用它替代普通 `Error` |
+| 让 schema 表达「每条规则一次」 | `assessSchema(ruleIds)`：`minItems`/`maxItems` = 启用数，`rule_id` 用 `enum` 限定为启用 id。`uniqueItems` 故意没用——它不在所有厂商的结构化输出子集里，为了不冒「请求被拒」的险，唯一性交给域层检查 |
+| 一次修复轮 + 区分两类失败 | `judgeOnce()`：被拒 → 带着 `complaint()`（点名漏判/多判的规则 id）再问一次；再被拒 → 记 `unavailable` 且**不重试**。提供方失败（网络/5xx）→ 不记录任何决定，抛给 effect 重试，让 Eval 自己的时钟走「过期两次 → 记未完成」这条既有路径 |
+
+`Judge.judge()` 因此多了一个可选的 `note` 参数；修复说明通过请求体的 `repair` 字段交给模型，不占用响应 schema。
+
+**证据** `tests/assessor.spec.ts` 4 项：漏判 → 恰好两次调用、第二次带抱怨、用的是修正后的答案；始终漏判 → 恰好两次调用、
+记 `unavailable`、效果队列清空（不再重试）；提供方失败 → 一个决定都不记、效果仍在队列里；以及线级检查——请求体的
+`minItems`/`enum` 只含启用规则，第一次没有 `repair`、第二次有。64 个测试全绿。

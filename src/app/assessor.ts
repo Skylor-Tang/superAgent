@@ -10,7 +10,7 @@
  * tests without a provider. The panel always names which one is answering.
  */
 import type { Assessor, Candidate } from '../core/ports.ts'
-import { assessmentOutcome, type Assessment, type RuleAssessment, type Settings } from './policy.ts'
+import { assessmentOutcome, AssessmentRefused, type Assessment, type RuleAssessment, type Settings } from './policy.ts'
 import OpenAI from 'openai'
 import type { ChatCompletion } from 'openai/resources/chat/completions'
 import { modelCallError } from './model.ts'
@@ -23,7 +23,11 @@ import { DEFAULT_PROMPTS, systemMessage, type PromptSet } from './prompts.ts'
 export interface Judge {
   readonly name: 'llm' | 'heuristic'
   readonly model?: string
-  judge(candidate: Candidate, settings: Settings): Promise<Assessment>
+  /**
+   * Judge one candidate.
+   * @param note what the previous answer got wrong, when this is the one repair question a refused answer earns.
+   */
+  judge(candidate: Candidate, settings: Settings, note?: string): Promise<Assessment>
 }
 
 const CHANGE_VERB = /(修复|修改|改成|改为|调整|添加|增加|删除|去掉|移除|替换|重命名|补(?:上|齐)?|优化|实现|支持|解决|修一下|fix|add|remove|delete|rename|replace|change|update|implement|support|refactor|adjust|resolve|correct)/i
@@ -104,7 +108,17 @@ export function llmConfigFromEnv(env: NodeJS.ProcessEnv = process.env): LlmConfi
   return { baseUrl, apiKey, model }
 }
 
-const ASSESS_SCHEMA = {
+/**
+ * The schema a judgement must match, built for the rules this team has enabled.
+ *
+ * The enabled rule ids are part of the schema, not only of the instruction: `rule_id` is limited to them and the array must
+ * hold exactly one entry per enabled rule. A provider that honours strict schemas then cannot skip a rule — and the domain
+ * still refuses an answer that does, which is what makes one repair question worth asking.
+ *
+ * `uniqueItems` would close the last gap (N entries from a set of N ids can still repeat one) but it is not part of every
+ * provider's structured-output subset, so uniqueness is left to the domain check instead of risking a rejected request.
+ */
+const assessSchema = (ruleIds: string[]): Record<string, unknown> => ({
   type: 'object',
   additionalProperties: false,
   required: ['decision', 'rule_assessments', 'direction', 'title', 'scope', 'reason', 'intent_evidence'],
@@ -112,9 +126,15 @@ const ASSESS_SCHEMA = {
     decision: { enum: ['accept', 'ignore'] },
     rule_assessments: {
       type: 'array',
+      minItems: ruleIds.length,
+      maxItems: ruleIds.length,
       items: {
         type: 'object', additionalProperties: false, required: ['rule_id', 'matched', 'reason'],
-        properties: { rule_id: { type: 'string' }, matched: { type: 'boolean' }, reason: { type: 'string' } },
+        properties: {
+          rule_id: ruleIds.length ? { enum: ruleIds } : { type: 'string' },
+          matched: { type: 'boolean' },
+          reason: { type: 'string' },
+        },
       },
     },
     direction: {
@@ -134,14 +154,7 @@ const ASSESS_SCHEMA = {
     acknowledgement: { type: 'string' },
     ticket_name: { type: 'string' },
   },
-} as const
-
-/**
- * SAFETY: `ASSESS_SCHEMA` is a JSON Schema literal declared `as const`, so TypeScript sees it as deeply readonly while the
- * SDK's parameter asks for a mutable `Record<string, unknown>`. The cast erases only `readonly`: the schema is not built
- * from input, nothing mutates it, and the JSON sent is the same one the strict `response_format` has always carried.
- */
-const ASSESS_SCHEMA_FOR_SDK = ASSESS_SCHEMA as unknown as Record<string, unknown>
+})
 
 /** A judge that asks an OpenAI-compatible chat completion, with a strict JSON schema. */
 export function llmJudge(config: LlmConfig, options: { prompts?: () => PromptSet; timeoutMs?: number } = {}): Judge {
@@ -157,8 +170,9 @@ export function llmJudge(config: LlmConfig, options: { prompts?: () => PromptSet
   return {
     name: 'llm',
     model: config.model,
-    async judge(candidate, settings) {
+    async judge(candidate, settings, note) {
       const enabled = settings.policy.rules.filter(rule => rule.enabled)
+      const ruleIds = enabled.map(rule => rule.id)
       const payload = {
         enabled_rules: enabled.map(rule => ({ rule_id: rule.id, name: rule.name, instruction: rule.instruction })),
         thread: candidate.thread.ref,
@@ -170,6 +184,8 @@ export function llmJudge(config: LlmConfig, options: { prompts?: () => PromptSet
           at: trigger.at, text: trigger.text,
         })),
       }
+      // On the one repair question, the judge is told what the previous answer got wrong rather than asked blind again.
+      const request = note ? { ...payload, repair: note } : payload
       let completion: ChatCompletion
       try {
         completion = await client.chat.completions.create({
@@ -177,12 +193,12 @@ export function llmJudge(config: LlmConfig, options: { prompts?: () => PromptSet
           temperature: 0,
           response_format: {
             type: 'json_schema',
-            json_schema: { name: 'assessment', strict: true, schema: ASSESS_SCHEMA_FOR_SDK },
+            json_schema: { name: 'assessment', strict: true, schema: assessSchema(ruleIds) },
           },
           messages: [
             // The instruction and the team's sections come from the prompt files, so editing a file changes the judge.
             { role: 'system', content: systemMessage(options.prompts?.() ?? DEFAULT_PROMPTS) },
-            { role: 'user', content: JSON.stringify(payload) },
+            { role: 'user', content: JSON.stringify(request) },
           ],
         })
       } catch (error) {
@@ -201,7 +217,25 @@ export function llmJudge(config: LlmConfig, options: { prompts?: () => PromptSet
 }
 
 /**
- * The assessor the Engine sees. `request` enqueues an `assessment` effect inside the Eval's transaction; the effect asks
+ * What to tell a judge that returned an unusable answer: which rule ids it must cover, and which it missed or invented.
+ * Written for a model to act on — the person-facing text is the domain's own refusal.
+ */
+const complaint = (answer: Assessment, settings: Settings): string => {
+  const enabled = settings.policy.rules.filter(rule => rule.enabled).map(rule => rule.id)
+  const judged = (answer.rule_assessments ?? []).map(item => item.rule_id)
+  const missing = enabled.filter(id => !judged.includes(id))
+  const unknown = judged.filter(id => !enabled.includes(id))
+  return [
+    'Your previous answer could not be used. Judge every enabled rule exactly once, matched or not.',
+    `Enabled rule ids: ${enabled.join(', ') || '(none)'}.`,
+    missing.length ? `Not judged: ${missing.join(', ')}.` : '',
+    unknown.length ? `Not enabled, so remove: ${unknown.join(', ')}.` : '',
+    answer.decision === 'accept' && !answer.intent_evidence ? 'An accept needs intent_evidence quoted from the message.' : '',
+    'Return the same JSON shape again, with one rule_assessments entry per enabled rule id.',
+  ].filter(Boolean).join(' ')
+}
+
+/** `request` enqueues an `assessment` effect inside the Eval's transaction; the effect asks
  * the judge, converts the judgement, and records the Decision through the Engine's main-Session role.
  */
 export class MasterAssessor implements Assessor {
@@ -238,27 +272,51 @@ export class MasterAssessor implements Assessor {
 
   release(evalId: string): void { this.candidates.delete(evalId) }
 
-  /** Judge one candidate and record the Decision. A provider failure records `unavailable`, which a person can replay. */
+  /**
+   * Judge one candidate and record the Decision.
+   *
+   * Two failures are handled differently, because they mean different things. An answer outside the contract earns one
+   * repair question and is then recorded for a person: asking again unchanged would produce the same answer, so retrying
+   * is wasted work. A provider failure is transient, so it is left to the Eval's own clock, which requeues twice and then
+   * records `unavailable` — deciding here would take that chance away and no retry could decide this Eval again anyway.
+   */
   private async assess(evalId: string): Promise<void> {
     const candidate = this.candidates.get(evalId)
     if (!candidate) return
     const settings = this.settings()
     const judge = this.judge()
+    const primary = candidate.triggers.find(trigger => trigger.id === (candidate.thread.evaluating?.primary ?? '')) ?? candidate.triggers[0]
+    if (!primary) return
     // The deadline counts from delivery, not from the queue, so a busy queue never expires a candidate.
     this.engine.candidateDelivered(evalId)
     try {
-      const assessment = await judge.judge(candidate, settings)
-      const outcome = assessmentOutcome(assessment, settings, candidate.strength)
-      const primary = candidate.triggers.find(trigger => trigger.id === (candidate.thread.evaluating?.primary ?? '')) ?? candidate.triggers[0]
-      if (!primary) return
+      const outcome = await this.judgeOnce(judge, candidate, settings)
       this.engine.decide(primary.id, { ...outcome, evalId })
       this.health.ok('evals', `${judge.name} judged ${candidate.triggers.length} trigger(s)`)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       this.health.fail('evals', message)
-      const primary = candidate.triggers[0]
-      if (primary) this.engine.decide(primary.id, { kind: 'unavailable', reason: `${judge.name}: ${message}`, evalId })
-      throw error
+      if (!(error instanceof AssessmentRefused)) throw error
+      // Asked twice and still outside the contract: a person should see that, and no retry can change it.
+      this.engine.decide(primary.id, { kind: 'unavailable', reason: `${judge.name}: ${message}`, evalId })
+    }
+  }
+
+  /**
+   * Ask the judge, and ask once more if its answer cannot be used.
+   *
+   * One repair question, not a loop: a model that ignores the same instruction twice will not be talked round by a third
+   * attempt, and every attempt costs a judgement. What it got wrong is put in front of it, so the second answer is a
+   * correction rather than a guess.
+   */
+  private async judgeOnce(judge: Judge, candidate: Candidate, settings: Settings) {
+    const answer = await judge.judge(candidate, settings)
+    try {
+      return assessmentOutcome(answer, settings, candidate.strength)
+    } catch (error) {
+      if (!(error instanceof AssessmentRefused)) throw error
+      const repaired = await judge.judge(candidate, settings, complaint(answer, settings))
+      return assessmentOutcome(repaired, settings, candidate.strength)
     }
   }
 

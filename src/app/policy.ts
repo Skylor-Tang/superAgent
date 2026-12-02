@@ -377,20 +377,35 @@ export function directionAllowed(value: AdmissionDirection | null): value is Adm
 }
 
 /**
+ * The judge's answer was well-formed JSON but not an acceptable judgement: it skipped or invented a rule, or accepted
+ * without evidence of intent.
+ *
+ * Distinguishable from a provider failure for two reasons. It is worth exactly one more question, because a model can
+ * usually fix it when told what it got wrong; and asking the same question again unchanged would only produce the same
+ * answer, so it must never be retried blindly.
+ */
+export class AssessmentRefused extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'AssessmentRefused'
+  }
+}
+
+/**
  * Convert a model's assessment into an Engine outcome. This is the single place where free judgement becomes authority:
  *
  * - every enabled rule is judged exactly once, whether it matches or not;
  * - an accept needs a settled direction, at least one enabled matching rule, and evidence of intent;
  * - outside `auto` mode, an inferred accept becomes a "would accept" record instead of a Ticket.
  *
- * @throws when a rule is missing, duplicated or unknown, or an accept omits `intent_evidence`.
+ * @throws {AssessmentRefused} when a rule is missing, duplicated or unknown, or an accept omits `intent_evidence`.
  */
 export function assessmentOutcome(assessment: Assessment, settings: Pick<Settings, 'policy' | 'eval'>, strength: Strength): AssessmentOutcome {
   const enabled = settings.policy.rules.filter(rule => rule.enabled)
   const judged = assessment.rule_assessments
   const ids = new Set(judged.map(item => item.rule_id))
   if (judged.length !== enabled.length || ids.size !== judged.length || enabled.some(rule => !ids.has(rule.id))) {
-    throw new Error('Exactly one assessment for every enabled rule is required; disabled, unknown or missing rule ids are refused')
+    throw new AssessmentRefused('Exactly one assessment for every enabled rule is required; disabled, unknown or missing rule ids are refused')
   }
   const matches = judged.filter(item => item.matched).map(({ rule_id, reason }) => ({ rule_id, reason }))
   const evidence = assessment.intent_evidence ? { intent_evidence: assessment.intent_evidence } : {}
@@ -398,7 +413,7 @@ export function assessmentOutcome(assessment: Assessment, settings: Pick<Setting
   if (assessment.decision !== 'accept') return { kind: assessment.decision, reason: assessment.reason, audit }
   if (!directionAllowed(assessment.direction)) return { kind: 'ignore', audit, reason: { code: 'directionUnsettled' } }
   if (!matches.length) return { kind: 'ignore', audit, reason: { code: 'noRuleMatched' } }
-  if (!assessment.intent_evidence) throw new Error('Acceptance requires intent_evidence')
+  if (!assessment.intent_evidence) throw new AssessmentRefused('Acceptance requires intent_evidence')
   if (strength === 'inferred' && settings.eval.mode !== 'auto') {
     const proposal = { title: assessment.title, scope: assessment.scope, ticket_name: assessment.ticket_name }
     return { kind: 'ignore', audit: { ...audit, would_accept: true, proposal }, reason: { code: 'observed', values: { text: assessment.reason } } }
