@@ -20,6 +20,7 @@ import { Outbox } from './outbox.ts'
 import { LocalExecutor, ticketName } from './executor.ts'
 import { MasterAssessor, heuristicJudge, llmConfigFromEnv, llmJudge, type Judge } from './assessor.ts'
 import { Router } from './router.ts'
+import { loadPrompts, recordPromptLoad, type PromptState } from './prompts.ts'
 import { Passes } from './passes.ts'
 import { forumSource, forumThreadId } from './sources/forum.ts'
 import { githubSource } from './sources/github.ts'
@@ -31,6 +32,8 @@ export interface RuntimeOptions {
   seed?: boolean
   /** Override the judge, which tests do to keep the pipeline deterministic. */
   judge?: Judge
+  /** Where the prompt files live; `<cwd>/prompts` unless SUPERAGENT_PROMPTS_DIR says otherwise. */
+  promptsDir?: string
   now?: () => string
 }
 
@@ -50,6 +53,8 @@ export class Runtime {
   readonly passes: Passes
   readonly engine: Engine
   readonly judge: Judge
+  /** The prompt files this process reads, and where each came from. */
+  readonly prompts: PromptState
   /** The last events the Engine emitted, for the panel's activity strip. Bounded, and lost on restart by design. */
   readonly events: RuntimeEvent[] = []
   private started = false
@@ -70,7 +75,9 @@ export class Runtime {
     settingsRef = this.settings
 
     const env = llmConfigFromEnv()
-    this.judge = options.judge ?? (env ? llmJudge(env) : heuristicJudge)
+    // The judge reads files, so the words it reads are loaded and recorded before it can answer anything.
+    this.prompts = this.loadPrompts(options.promptsDir)
+    this.judge = options.judge ?? (env ? llmJudge(env, { prompts: () => this.prompts.texts }) : heuristicJudge)
     this.outbox = new Outbox(this.store, this.registry, this.health, this.effects)
     this.executor = new LocalExecutor({
       store: this.store, effects: this.effects, engine: () => this.engine, settings: () => this.settings.current(),
@@ -100,6 +107,7 @@ export class Runtime {
     this.settings.attach(this.engine)
 
     if (options.seed ?? true) this.seed()
+    this.recordPrompts()
   }
 
   /** A Ticket's directory and short name, decided before its first Assignment. */
@@ -150,8 +158,29 @@ export class Runtime {
   }
 
   /** The first start gets one forum with two rooms and one allowed sender, so the panel can be used immediately. */
-  private seed(): void {
-    if (this.store.settingsRevision() > 0) return
+  /**
+   * Load the prompt files. Reading them is enough to judge; recording the load is a settings revision, which must happen
+   * after the first start has seeded its settings — otherwise the seed would see a revision and skip itself.
+   */
+  private loadPrompts(dir?: string): PromptState {
+    const state = loadPrompts(dir ?? process.env.SUPERAGENT_PROMPTS_DIR ?? join(process.cwd(), 'prompts'))
+    this.health.claim('prompts', 'the prompt files', 'prompts')
+    if (state.problems.length) this.health.fail('prompts', state.problems.join('; '))
+    else this.health.ok('prompts', this.promptsLabel(state))
+    return state
+  }
+
+  /** Record the load as a revision when it differs from the last one, so editing a file shows up in the panel's history. */
+  private recordPrompts(): void {
+    const recorded = recordPromptLoad(this.store, this.prompts)
+    if (recorded.revision !== undefined) this.health.ok('prompts', `${this.promptsLabel(this.prompts)} · revision ${recorded.revision}`)
+  }
+
+  private promptsLabel(state: PromptState): string {
+    return (['admission', 'rules', 'replies'] as const).map(name => `${name}:${state.from[name]}`).join(' ')
+  }
+
+  private seed(): void {    if (this.store.settingsRevision() > 0) return
     const now = new Date().toISOString()
     this.settings.save('policy', {
       rules: DEFAULTS.policy.rules,

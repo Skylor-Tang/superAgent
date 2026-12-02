@@ -24,8 +24,8 @@ export interface Settings {
   eval: { mode: AcceptMode; timeoutSeconds: number }
   executor: { maxWorkers: number; directory: string; prepare: string; workerCommand: string }
 }
-export type SettingsBlock = 'policy' | 'eval' | 'executor' | 'pause' | `source:${string}`
-export type SettingsOrigin = 'panel' | 'tool' | 'sync'
+export type SettingsBlock = 'policy' | 'eval' | 'executor' | 'pause' | 'prompts' | `source:${string}`
+export type SettingsOrigin = 'panel' | 'tool' | 'sync' | 'prompts'
 
 /**
  * The default rules describe kinds of proactive work a team may allow. Each is instruction text an assessor reads; the
@@ -80,8 +80,7 @@ export function validateBlock(block: SettingsBlock, value: unknown): ValidationR
   if (!isObject(value)) return { ok: false, errors: [`${block} must be an object`] }
   if (block === 'policy') {
     const rules = value.rules
-    if (!Array.isArray(rules)) fail('policy.rules must be an array')
-    else {
+    if (Array.isArray(rules)) {
       if (rules.length > LIMITS.rules) fail(`At most ${LIMITS.rules} rules`)
       const ids = new Set<string>()
       for (const [index, rule] of rules.entries()) {
@@ -93,38 +92,38 @@ export function validateBlock(block: SettingsBlock, value: unknown): ValidationR
         if (!nonEmptyString(rule.instruction, LIMITS.ruleInstruction)) fail(`rules[${index}].instruction must be 1-${LIMITS.ruleInstruction} characters`)
         if (typeof rule.enabled !== 'boolean') fail(`rules[${index}].enabled must be a boolean`)
       }
-    }
-    if (!isObject(value.sources)) fail('policy.sources must be an object')
-    else {
+    } else fail('policy.rules must be an array')
+    if (isObject(value.sources)) {
       for (const [id, part] of Object.entries(value.sources)) {
         if (!sourceIdPattern.test(id)) { fail(`policy.sources.${id} is not a valid Source id`); continue }
         if (!isObject(part)) { fail(`policy.sources.${id} must be an object`); continue }
         const allowed = part.allowed
-        if (!Array.isArray(allowed)) fail(`policy.sources.${id}.allowed must be an array`)
-        else {
+        if (Array.isArray(allowed)) {
           if (allowed.length > LIMITS.allowed) fail(`policy.sources.${id}.allowed exceeds ${LIMITS.allowed}`)
           for (const [index, entry] of allowed.entries()) {
             if (!isObject(entry) || !nonEmptyString(entry.id, 200)) fail(`policy.sources.${id}.allowed[${index}].id is required`)
           }
-        }
+        } else fail(`policy.sources.${id}.allowed must be an array`)
         const bots = part.bots
         if (bots !== undefined) {
-          if (!Array.isArray(bots)) fail(`policy.sources.${id}.bots must be an array`)
-          else for (const [index, entry] of bots.entries()) {
-            if (!isObject(entry) || !nonEmptyString(entry.id, 200)) fail(`policy.sources.${id}.bots[${index}].id is required`)
-          }
+          if (Array.isArray(bots)) {
+            for (const [index, entry] of bots.entries()) {
+              if (!isObject(entry) || !nonEmptyString(entry.id, 200)) fail(`policy.sources.${id}.bots[${index}].id is required`)
+            }
+          } else fail(`policy.sources.${id}.bots must be an array`)
         }
         const admission = part.admission
         if (admission !== undefined) {
-          if (!isObject(admission)) fail(`policy.sources.${id}.admission must be an object`)
-          else for (const [row, cells] of Object.entries(admission)) {
-            if (!isObject(cells)) { fail(`policy.sources.${id}.admission.${row} must be an object`); continue }
-            for (const [cell, admissionValue] of Object.entries(cells)) {
-              const options = ADMISSION_OPTIONS[cell as AdmissionCell]
-              if (!options) { fail(`Unknown admission cell ${cell}`); continue }
-              if (!(options as readonly string[]).includes(String(admissionValue))) fail(`admission.${row}.${cell} must be one of ${options.join(', ')}`)
+          if (isObject(admission)) {
+            for (const [row, cells] of Object.entries(admission)) {
+              if (!isObject(cells)) { fail(`policy.sources.${id}.admission.${row} must be an object`); continue }
+              for (const [cell, admissionValue] of Object.entries(cells)) {
+                const options = ADMISSION_OPTIONS[cell as AdmissionCell]
+                if (!options) { fail(`Unknown admission cell ${cell}`); continue }
+                if (!(options as readonly string[]).includes(String(admissionValue))) fail(`admission.${row}.${cell} must be one of ${options.join(', ')}`)
+              }
             }
-          }
+          } else fail(`policy.sources.${id}.admission must be an object`)
         }
       }
     }
@@ -193,7 +192,8 @@ const participating = (thread: Thread, tickets: Ticket[]): boolean =>
 const listened = (sources: SourceScope, source: string, meta: Record<string, unknown>): ScopeResult => sources.scope({ source, meta })
 
 function admissionCell(allowed: boolean, addressed: boolean): AdmissionCell | undefined {
-  return allowed ? addressed ? undefined : 'listedUnaddressed' : addressed ? 'unlistedAddressed' : 'unlistedUnaddressed'
+  if (!addressed) return allowed ? 'listedUnaddressed' : 'unlistedUnaddressed'
+  return allowed ? undefined : 'unlistedAddressed'
 }
 function admissionOf(settings: Settings, source: string, row: string | undefined, cell: AdmissionCell): Admission {
   return (row === undefined ? undefined : settings.policy.sources[source]?.admission[row]?.[cell]) ?? ADMISSION_DEFAULTS[cell]
@@ -257,7 +257,9 @@ export function settingsPolicy(settings: Settings, sources: SourceScope): Policy
         return { admissible: true, strength: allowed ? 'explicit' : 'inferred', basis: { ...recorded, via: 'followup' } }
       }
       if (admission === 'inferred' && mode !== 'off') return { admissible: true, strength: 'inferred', basis: { ...basis, observation: { mode } } }
-      return { admissible: false, reason: !allowed ? 'senderNotMember' : receivable && admission === 'ignore' ? 'admissionIgnored' : 'noMention' }
+      if (!allowed) return { admissible: false, reason: 'senderNotMember' }
+      const ignored = receivable && admission === 'ignore'
+      return { admissible: false, reason: ignored ? 'admissionIgnored' : 'noMention' }
     },
 
     admitsInferred: rules => mode === 'auto' && rules.length > 0

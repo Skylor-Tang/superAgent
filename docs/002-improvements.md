@@ -283,7 +283,7 @@ diff <(ls /path/to/dsh-proto/src/core) <(ls src/core)
 | 3.1 四个死限额 | 已做 | `tests/limits.spec.ts` 4 项 |
 | 3.2 extra 槽位 | 已做 | `slotOpen()`；`tests/slots.spec.ts` 2 项，含真 Runtime 端到端 |
 | 3.3 迁移框架 | 已做 | `src/app/migration.ts`；`tests/migration.spec.ts` 4 项，含 v1 文件升级与失败回滚 |
-| 4.1 提示词外置 | 未做 | — |
+| 4.1 提示词外置 | 已做 | `prompts/*.md` + `src/app/prompts.ts`；`tests/prompts.spec.ts` 5 项，改动落成 `prompts` 修订 |
 | 4.2 UI 多语言 | 未做 | — |
 | 4.3 面板时间线 | 已做 | `storyOf()`（`src/web/pages/execution.tsx`），数据只多返回 `origin.at` |
 
