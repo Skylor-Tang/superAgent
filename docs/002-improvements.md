@@ -259,12 +259,44 @@ npm test
 # 类型与构建
 npx tsc --noEmit && npm run web:build
 
-# 死配置（应输出空）
+# 死配置：应出现在强制点上，不再只有定义（本文件写作时为空，已接上）
 grep -rn "acknowledgementWords\|noteWords\|textPage\|routeItems" src/ | grep -v limits.ts
 
-# 不可达分支（应只在 100 行出现 >=）
+# 不可达分支：`maxWorkers` 的判定已收成 `slotOpen()`（executor.ts），launch 与 deliver 共用
 grep -n "maxWorkers" src/app/executor.ts
 
 # 领域层与原型同名（应输出 10 个文件、零差异）
 diff <(ls /path/to/dsh-proto/src/core) <(ls src/core)
 ```
+
+---
+
+## 8. 实施进度（本次）
+
+| 项 | 状态 | 证据 |
+|---|---|---|
+| 1.1 `git init` + tag | 已做 | tag `v0.1.0-repro`；之后每项一个 commit |
+| 1.2 CI 三连 | 已做 | `.github/workflows/check.yml`；`npm run check` 现在含 `tsc --noEmit` |
+| 2.1 `workerCommand` 后端 | 已做 | `bin/worker-agent`；`tests/worker.spec.ts` 4 项，含一次真端到端 |
+| 2.2 真 Source（GitHub） | 未做 | — |
+| 2.3 CLI | 已做 | `bin/sa`，14 条命令（含 `sa mode auto`，否则闭环走不完） |
+| 3.1 四个死限额 | 已做 | `tests/limits.spec.ts` 4 项 |
+| 3.2 extra 槽位 | 已做 | `slotOpen()`；`tests/slots.spec.ts` 2 项，含真 Runtime 端到端 |
+| 3.3 迁移框架 | 未做 | — |
+| 4.1 提示词外置 | 未做 | — |
+| 4.2 UI 多语言 | 未做 | — |
+| 4.3 面板时间线 | 已做 | `storyOf()`（`src/web/pages/execution.tsx`），数据只多返回 `origin.at` |
+
+落地时与本文件的两处偏离，写在这里而不是改上面的判断：
+
+1. **`noteWords` 落在 `core/tickets.ts`，不在 `policy.ts`。** `policy.ts` 校验的是设置，不是工单备注；真正的入口是
+   `Tickets.note()`。为了让域层不反向依赖 `app/`，两个词数上限提升到 `src/core/caps.ts`，`app/limits.ts` 再导出，
+   仍然只有一处定义。
+2. **2.1 用 Node 重写，而不是包 Python 版。** 本仓库没有那份 `worker.py`，包一个不存在的参照物无法验收。
+   现在 `src/worker/agent.ts` 把模型作为参数注入，所以「改文件 + 模型写摘要」这条验收可以在没有 key 的情况下用
+   stub provider 完整跑通（`tests/worker.spec.ts` 最后一项）。
+
+## 9. 下一步
+
+按第 6 节的顺序，剩下的是 2.2（GitHub Source）、3.3（迁移框架）、4.1（提示词外置）、4.2（i18n）。
+其中 2.2 是唯一的 P1：它需要一份凭据才能验收，实现上可以照 `sources/hook.ts` 的形状，把 HTTP 调用注入以便测试。
