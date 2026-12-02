@@ -22,6 +22,7 @@ import { MasterAssessor, heuristicJudge, llmConfigFromEnv, llmJudge, type Judge 
 import { Router } from './router.ts'
 import { Passes } from './passes.ts'
 import { forumSource, forumThreadId } from './sources/forum.ts'
+import { githubSource } from './sources/github.ts'
 import { hookSource } from './sources/hook.ts'
 
 export interface RuntimeOptions {
@@ -64,6 +65,7 @@ export class Runtime {
     this.registry = new SourceRegistry(this.store, this.health, () => settingsRef!.current())
     this.registry.register(forumSource)
     this.registry.register(hookSource)
+    this.registry.register(githubSource)
     this.settings = new Settings(this.store, this.registry, this.health)
     settingsRef = this.settings
 
@@ -178,6 +180,15 @@ export class Runtime {
     this.settings.save('source:hook', {
       enabled: false,
       config: { kind: 'hook', sink: '', observeAll: true, threads: [{ id: 'inbox', name: 'Inbox' }] },
+    }, this.settings.revision(), 'sync')
+    // A GitHub instance starts switched off with a placeholder repository: the four entry points are already the rows a
+    // policy must admit, so enabling it is one field and one switch, not code.
+    this.settings.save('source:github', {
+      enabled: false,
+      config: {
+        kind: 'github', repo: 'owner/name', agent: 'superagent', token: '', apiBase: 'https://api.github.com',
+        rows: { issue: true, pr: true, comment: true, ci: true },
+      },
     }, this.settings.revision(), 'sync')
     void now
   }

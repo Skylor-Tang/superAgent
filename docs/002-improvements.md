@@ -278,7 +278,7 @@ diff <(ls /path/to/dsh-proto/src/core) <(ls src/core)
 | 1.1 `git init` + tag | 已做 | tag `v0.1.0-repro`；之后每项一个 commit |
 | 1.2 CI 三连 | 已做 | `.github/workflows/check.yml`；`npm run check` 现在含 `tsc --noEmit` |
 | 2.1 `workerCommand` 后端 | 已做 | `bin/worker-agent`；`tests/worker.spec.ts` 4 项，含一次真端到端 |
-| 2.2 真 Source（GitHub） | 未做 | — |
+| 2.2 真 Source（GitHub） | 已做 | `src/app/sources/github.ts`；`tests/github.spec.ts` 4 项，含「Issue → 工单 → 回到该 Issue 留评论」 |
 | 2.3 CLI | 已做 | `bin/sa`，14 条命令（含 `sa mode auto`，否则闭环走不完） |
 | 3.1 四个死限额 | 已做 | `tests/limits.spec.ts` 4 项 |
 | 3.2 extra 槽位 | 已做 | `slotOpen()`；`tests/slots.spec.ts` 2 项，含真 Runtime 端到端 |

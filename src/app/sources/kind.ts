@@ -53,6 +53,14 @@ export interface SourceKind {
    * The kind records the close and reports it through `SourceContext.engine.threadClosed`.
    */
   close?(ctx: SourceContext, config: Record<string, unknown>, thread: string, outcome: 'merged' | 'closed'): void
+  /**
+   * Take in one event the kind's own system pushed at us, such as a GitHub webhook. Returns what the intake decided, so
+   * the caller can answer the sender truthfully. A kind without it is fed by the panel or by its own poll.
+   */
+  ingest?(ctx: SourceContext, config: Record<string, unknown>, event: {
+    payload: Record<string, unknown>
+    headers: Record<string, string | undefined>
+  }): Promise<'stored' | 'duplicate' | 'filtered' | 'ignored'>
   /** When the kind closed a Thread, if it keeps that fact. */
   closed?(ctx: SourceContext, thread: string): { at: string; outcome: 'merged' | 'closed' } | undefined
 }

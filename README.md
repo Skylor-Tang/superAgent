@@ -89,7 +89,7 @@ src/app/           适配层：Store / Effects / Outbox / Registry / Sources / A
   policy.ts        设置校验、策略版本、门禁、准入表、Mandate 复核、评估→决定的转换
   assessment.ts    研判者：LLM + 本地启发式两条实现
   executor.ts      worker：目录、准备命令、报告、review 线程
-  sources/         forum（产品内建对话）+ hook（Webhook），都是真正的 Source
+  sources/         forum（内建对话）+ hook（Webhook）+ github（Issue/PR/评论/CI），都是真正的 Source
 src/web/           React 控制台（六个页面、一套设计变量）
 tests/             21 个测试：领域规则 + 端到端闭环
 docs/              核心思想解读、复现对照、截图
@@ -112,6 +112,22 @@ npm start
 
 它在一轮里最多做 8 步：读 → 改 → 自己验证 → 用一段话汇报改了什么。所有工具都锁在 `DSH_SUPERAGENT_ROOT` 里，
 `../` 这种越界路径会被拒绝并回给模型，而不是被跟随。没配 key 时它直接以退出码 2 失败并说明原因，不会伪装成做完了。
+
+## 接一个真实的 Source
+
+GitHub 实例默认关闭，因为写回需要凭据。开启它的四步，全在面板里：
+
+1. **来源 → GitHub**：仓库填 `owner/name`，句柄填消息里要 @ 的那个名字（如 `superagent`）。
+2. 打开需要的入口：新 Issue / 新 PR / 评论 / 默认分支 CI。没打开的入口连 Trigger 都不会产生。
+3. 填一个 token（只需 `issues:write`）；留空则回复进入等待，而不是失败。
+4. 在 GitHub 仓库设置里把 webhook 指向 `POST /api/sources/github/events`，选这四种事件。
+
+入站事件按 GitHub 的 delivery id 去重，所以重投一次 webhook 不会多一张工单；出站把结果作为评论发回它
+原来所在的 Issue/PR，CI 线程没有评论框，回复直接记 `gone`。两种判断由 Source 自己做：默认分支以外的 CI
+不读，跑通的 CI 也不读（绿的构建不提任何请求）。
+
+> 本地按 `localhost` 守卫，真实 webhook 需要隧道或反向代理；生产部署时要给这个入口加签名校验
+> （`X-Hub-Signature-256`）再把守卫放宽。
 
 ## 验证
 

@@ -4,7 +4,7 @@
  * It is the same surface the original exposes, with the same discipline: same-origin and loopback only, one status code per
  * kind of failure, a body limit, and commands that answer with the record they changed so the panel never guesses.
  */
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { IncomingMessage, IncomingHttpHeaders, ServerResponse } from 'node:http'
 import { UserError } from '../core/errors.ts'
 import type { Runtime } from './runtime.ts'
 import { createViews, type Views } from './views.ts'
@@ -21,6 +21,7 @@ import type { Reply } from '../core/replies.ts'
 type ApiResult = ReturnType<Views[keyof Views]>
   | { paused: boolean } | { queued: boolean } | { dropped: boolean } | { asked: boolean }
   | { revision: number; policyVersion: string } | { triggerId: string } | { ok: true }
+  | { received: 'stored' | 'duplicate' | 'filtered' | 'ignored' }
   | { closed: boolean; outcome: 'merged' | 'closed' }
   | Decision | Ticket | Reply | void
 
@@ -88,13 +89,23 @@ export function createApi(runtime: Runtime) {
   const views: Views = createViews(runtime)
   const engine = runtime.engine
 
-  const post = async (path: string, body: Record<string, unknown>): Promise<ApiResult> => {
+  const post = async (path: string, body: Record<string, unknown>, raw: IncomingHttpHeaders): Promise<ApiResult> => {
+    /** Header names lowercased, and a repeated header collapsed to its first value: what a kind's `ingest` expects. */
+    const headers: Record<string, string | undefined> = {}
+    for (const [key, value] of Object.entries(raw)) headers[key.toLowerCase()] = Array.isArray(value) ? value[0] : value
     const routes: [RegExp, (match: RegExpMatchArray) => ApiResult | Promise<ApiResult>][] = [
       [/^\/api\/pause$/, () => {
         const paused = !!body.paused
         runtime.settings.pause(paused)
         runtime.passes.wake()
         return { paused }
+      }],
+      [/^\/api\/sources\/([^/]+)\/events$/, async match => {
+        const sourceId = decodeURIComponent(match[1]!)
+        const received = await runtime.registry.ingest(sourceId, { payload: body, headers })
+        // An event is the moment to run the clock, so the candidate appears without waiting for the timer.
+        runtime.passes.wake()
+        return { received }
       }],
       [/^\/api\/sources\/([^/]+)\/posts$/, async match => {
         const sourceId = decodeURIComponent(match[1]!)
@@ -205,7 +216,7 @@ export function createApi(runtime: Runtime) {
       }
       if (request.method === 'POST') {
         const body = await readBody(request)
-        json(response, 200, await post(url.pathname, body))
+        json(response, 200, await post(url.pathname, body, request.headers))
         return true
       }
       throw new HttpError(405, 'Only GET and POST are supported')

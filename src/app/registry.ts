@@ -116,6 +116,21 @@ export class SourceRegistry implements SourceScope {
     return instance.kind.post(this.context(sourceId), instance.config, input)
   }
 
+  /**
+   * Hand one event from a Source's own system — a GitHub webhook — to the kind that understands it.
+   * @returns what the intake decided, so the sender gets a truthful answer.
+   */
+  async ingest(sourceId: string, event: {
+    payload: Record<string, unknown>
+    headers: Record<string, string | undefined>
+  }): Promise<'stored' | 'duplicate' | 'filtered' | 'ignored'> {
+    const instance = this.instance(sourceId)
+    if (!instance) throw new Error(`Unknown Source ${sourceId}`)
+    if (!instance.kind.ingest) throw new Error(`Source ${sourceId} does not take events`)
+    if (!this.settings().sources[sourceId]?.enabled) return 'ignored'
+    return instance.kind.ingest(this.context(sourceId), instance.config, event)
+  }
+
   /** Ask a Source to close one of its own Threads, such as an accepted review. */
   close(sourceId: string, thread: string, outcome: 'merged' | 'closed'): void {
     const instance = this.instance(sourceId)
