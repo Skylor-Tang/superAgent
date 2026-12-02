@@ -182,3 +182,36 @@ test('the request names the enabled rules in its schema, and the repair question
     await provider.close()
   }
 })
+
+test('a judgement for an Eval that no longer decides anything is dropped, not retried', async () => {
+  let open: () => void = () => {}
+  const thinking = new Promise<void>(resolve => { open = resolve })
+  let asked = 0
+  const judge: Judge = {
+    name: 'llm', model: 'stub',
+    async judge(_candidate, settings) {
+      asked++
+      const ruleIds = settings.policy.rules.filter(rule => rule.enabled).map(rule => rule.id)
+      await thinking
+      return assessmentOf(ruleIds)
+    },
+  }
+  await withRuntime(judge, async runtime => {
+    const { triggerId } = await runtime.registry.post('forum', {
+      scope: 'general', actor: 'mei', actorName: 'Mei', human: true, text: '@agent 请修复标题的错别字', addressed: 'mention',
+    })
+    runtime.passes.wake()
+    await until(() => asked === 1, 'the judge to be asked')
+
+    // While the model is thinking, the Trigger is decided by hand: this Eval is no longer the one that decides it.
+    runtime.engine.decide(triggerId, { kind: 'ignore', reason: 'decided by hand' })
+    open()
+    await new Promise(resolve => setTimeout(resolve, 800))
+
+    assert.equal(asked, 1, 'an answer nobody is waiting for is not asked for twice')
+    assert.equal(runtime.store.decisions.list().length, 1, 'the hand-made Decision stands alone')
+    assert.equal(runtime.effects.pending(), 0, 'nothing was left to retry')
+    assert.deepEqual(runtime.health.all().filter(health => health.id === 'evals' && health.state !== 'ok'), [],
+      'a superseded judgement is not reported as a failure')
+  })
+})

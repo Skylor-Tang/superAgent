@@ -11,6 +11,7 @@
  */
 import type { Assessor, Candidate } from '../core/ports.ts'
 import { assessmentOutcome, AssessmentRefused, type Assessment, type RuleAssessment, type Settings } from './policy.ts'
+import { UserError } from '../core/errors.ts'
 import OpenAI from 'openai'
 import type { ChatCompletion } from 'openai/resources/chat/completions'
 import { modelCallError } from './model.ts'
@@ -295,6 +296,10 @@ export class MasterAssessor implements Assessor {
       this.health.ok('evals', `${judge.name} judged ${candidate.triggers.length} trigger(s)`)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
+      // A refusal from the domain is final, not transient: the Eval this judgement belonged to is no longer the one to
+      // decide — a replay replaced it, or it expired — so a retry can only produce the same refusal. The newer Eval owns
+      // the Trigger and will decide it, so this is not a failure worth reporting either.
+      if (error instanceof UserError) return
       this.health.fail('evals', message)
       if (!(error instanceof AssessmentRefused)) throw error
       // Asked twice and still outside the contract: a person should see that, and no retry can change it.
