@@ -4,8 +4,10 @@ import { api, useQuery } from '../api.ts'
 import type { PageProps } from '../page.ts'
 import { ago, Btn, Card, CardHead, Chip, Dot, Empty, Icon, Segmented, ago as timeAgo, fullTime, text } from '../ui.tsx'
 import type { ForumMessage } from '../types.ts'
+import { useLocale } from '../locale.tsx'
 
 export function SourcePage({ go, notify, param }: PageProps) {
+  const { t } = useLocale()
   const sources = useQuery(() => api.sources(), [], 4_000)
   const [active, setActive] = useState<string | undefined>(param)
   const instance = sources.data?.instances.find(item => item.id === active) ?? sources.data?.instances[0]
@@ -25,9 +27,9 @@ export function SourcePage({ go, notify, param }: PageProps) {
               title={<span className="row" style={{ gap: 8 }}>{text(item.title)}<span className="chip line mono">{item.id}</span></span>}
               right={
                 <span className="row" style={{ gap: 8 }}>
-                  {item.problem ? <Chip tone="red">配置无效</Chip> : null}
-                  <Chip tone={item.enabled ? 'teal' : 'line'}>{item.enabled ? '已启用' : '已停用'}</Chip>
-                  <Btn size="sm" variant="ghost" onClick={() => go('settings')}>配置<Icon name="chevron" size={12} /></Btn>
+                  {item.problem ? <Chip tone="red">{t('src.invalidConfig')}</Chip> : null}
+                  <Chip tone={item.enabled ? 'teal' : 'line'}>{item.enabled ? t('src.enabled') : t('src.disabled')}</Chip>
+                  <Btn size="sm" variant="ghost" onClick={() => go('settings')}>{t('src.configure')}<Icon name="chevron" size={12} /></Btn>
                 </span>
               }
             />
@@ -35,16 +37,16 @@ export function SourcePage({ go, notify, param }: PageProps) {
               <div className="muted" style={{ fontSize: 12 }}>{text(item.description)}</div>
               {item.problem ? <div className="tl-note err">{item.problem}</div> : null}
               <div className="grid cols-3" style={{ gap: 10 }}>
-                <Stat label="24h 触发" value={item.counts.received} />
-                <Stat label="被过滤" value={item.counts.filtered} />
-                <Stat label="到达工单" value={item.counts.fannedOut} />
+                <Stat label={t('src.stat.received')} value={item.counts.received} />
+                <Stat label={t('src.stat.filtered')} value={item.counts.filtered} />
+                <Stat label={t('src.stat.fanned')} value={item.counts.fannedOut} />
               </div>
               <div className="row spread">
-                <span className="faint" style={{ fontSize: 11 }}>接收范围</span>
+                <span className="faint" style={{ fontSize: 11 }}>{t('src.receivingScope')}</span>
                 <span className="row wrap" style={{ gap: 4 }}>
                   {item.scopes.map(scope => (
-                    <span key={scope.id} className="chip" title={scope.observed ? '读取该范围内的全部消息' : '只读取点名智能体的消息'}>
-                      {text(scope.label)}{scope.observed ? ' · 全部' : ' · 仅点名'}
+                    <span key={scope.id} className="chip" title={scope.observed ? t('src.scope.observedHint') : t('src.scope.mentionHint')}>
+                      {text(scope.label)}{scope.observed ? t('src.scope.all') : t('src.scope.mentionOnly')}
                     </span>
                   ))}
                 </span>
@@ -56,7 +58,7 @@ export function SourcePage({ go, notify, param }: PageProps) {
                 </div>
               ) : null}
               <div className="row" style={{ gap: 6 }}>
-                <Btn size="sm" onClick={() => { setActive(item.id); go('source') }}>查看来源</Btn>
+                <Btn size="sm" onClick={() => { setActive(item.id); go('source') }}>{t('src.viewSource')}</Btn>
               </div>
             </div>
           </Card>
@@ -67,26 +69,25 @@ export function SourcePage({ go, notify, param }: PageProps) {
 
       {instance && !forum ? (
         <Card>
-          <CardHead title="接入方式" hint="这个来源由外部系统写入，回复发往它的 sink" />
+          <CardHead title={t('src.hook.title')} hint={t('src.hook.hint')} />
           <div className="card-body stack">
             <div className="muted" style={{ fontSize: 12 }}>
-              POST <span className="mono">/api/sources/{instance.id}/posts</span>，body
-              {' '}<span className="mono">{'{ room, actor, text, human, addressed? }'}</span>。
-              也可以用面板右上角的面板动作发出同一条消息。
+              POST <span className="mono">/api/sources/{instance.id}/posts</span>
+              <div style={{ marginTop: 4 }}>{t('src.hook.body')}</div>
             </div>
             <div className="tl-note">
-              配置了 sink 后，智能体的每条回复都会以 JSON POST 到该地址；sink 不可达时消息保留为待发送并按 5 秒起指数退避重试，不会丢失。
+              {t('src.hook.sink')}
             </div>
           </div>
         </Card>
       ) : null}
 
       <Card>
-        <CardHead title="被丢弃的回复" hint="只有对话永远无法接收时才会丢弃，并保留原因" />
+        <CardHead title={t('src.dropped.title')} hint={t('src.dropped.hint')} />
         <div className="card-body tight">
-          {!sources.data?.dropped.length ? <Empty title="没有被丢弃的回复" /> : (
+          {!sources.data?.dropped.length ? <Empty title={t('src.dropped.empty')} /> : (
             <table className="rows">
-              <thead><tr><th>内容</th><th>目标</th><th>原因</th><th className="right">时间</th></tr></thead>
+              <thead><tr><th>{t('src.dropped.col.text')}</th><th>{t('src.dropped.col.target')}</th><th>{t('src.dropped.col.reason')}</th><th className="right">{t('src.dropped.col.at')}</th></tr></thead>
               <tbody>
                 {sources.data.dropped.map(receipt => (
                   <tr key={receipt.id}>
@@ -119,6 +120,7 @@ function Stat({ label, value }: { label: string; value: number }) {
  * answer comes back through the same Channel, not through this component.
  */
 function Conversation({ sourceId, notify }: { sourceId: string; notify: (text: string, error?: boolean) => void }) {
+  const { t } = useLocale()
   const [room, setRoom] = useState<string>()
   const [topic, setTopic] = useState<string | undefined>()
   const [draft, setDraft] = useState('')
@@ -155,9 +157,9 @@ function Conversation({ sourceId, notify }: { sourceId: string; notify: (text: s
       })
       setDraft('')
       conversation.reload()
-      notify('已投递，事件正在进入管线')
+      notify(t('src.posted'))
     } catch (error) {
-      notify(error instanceof Error ? error.message : '发送失败', true)
+      notify(error instanceof Error ? error.message : t('src.postFailed'), true)
     } finally {
       setSending(false)
     }
@@ -166,12 +168,12 @@ function Conversation({ sourceId, notify }: { sourceId: string; notify: (text: s
   return (
     <Card>
       <CardHead
-        title="对话区"
-        hint="在这里说话＝向来源写入一条事件；智能体的回复由渠道写回同一个房间"
+        title={t('src.forum.title')}
+        hint={t('src.forum.hint')}
         right={
           <Segmented
             value={current ?? ''}
-            options={rooms.map(scope => ({ value: scope.id, label: `${text(scope.label)}${scope.observed ? ' · 全部' : ''}` }))}
+            options={rooms.map(scope => ({ value: scope.id, label: `${text(scope.label)}${scope.observed ? t('src.scope.all') : ''}` }))}
             onChange={value => setRoom(value)}
           />
         }
@@ -179,9 +181,9 @@ function Conversation({ sourceId, notify }: { sourceId: string; notify: (text: s
       {conversation.data?.topics.length ? (
         <div className="card-body" style={{ paddingTop: 8, paddingBottom: 0 }}>
           <div className="row wrap" style={{ gap: 6 }}>
-            <span className="faint" style={{ fontSize: 11 }}>话题</span>
+            <span className="faint" style={{ fontSize: 11 }}>{t('src.topic')}</span>
             <button className={`chip ${!topic ? 'teal' : 'line'}`} style={{ border: 0, cursor: 'pointer' }} onClick={() => setTopic(undefined)}>
-              房间主话题
+              {t('src.topic.main')}
             </button>
             {conversation.data.topics.map(item => (
               <button key={item.topic} className={`chip ${topic === item.topic ? 'teal' : 'line'}`} style={{ border: 0, cursor: 'pointer' }}
@@ -193,7 +195,7 @@ function Conversation({ sourceId, notify }: { sourceId: string; notify: (text: s
       <div className="conversation">
         <div className="messages" ref={list}>
           {!conversation.data?.messages.length ? (
-            <Empty title="这个房间还没有消息" hint="发一条点名 @superagent 的请求，或在设置里切到 auto 模式" />
+            <Empty title={t('src.empty.messages')} hint={t('src.empty.messages.hint')} />
           ) : null}
           {conversation.data?.messages.map(message => (
             <Message key={message.id} message={message} />
@@ -203,34 +205,34 @@ function Conversation({ sourceId, notify }: { sourceId: string; notify: (text: s
           <textarea
             value={draft}
             onChange={event => setDraft(event.target.value)}
-            placeholder={mention ? '@superagent 请修复页脚标点的错别字' : '这个标题有错别字（未点名：只有「全部消息」的房间里才会被读取）'}
+            placeholder={mention ? t('src.placeholder.mention') : t('src.placeholder.plain')}
             onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) void send() }}
-            aria-label="消息内容"
+            aria-label={t('src.aria.content')}
           />
           <div className="row wrap">
-            <select value={actor} onChange={event => setActor(event.target.value)} style={{ width: 108 }} disabled={asBot} aria-label="发送者">
-              <option value="mei">Mei（名单内）</option>
-              <option value="lin">Lin（名单内）</option>
-              <option value="stranger">陌生人</option>
+            <select value={actor} onChange={event => setActor(event.target.value)} style={{ width: 108 }} disabled={asBot} aria-label={t('src.aria.sender')}>
+              <option value="mei">{t('src.sender.mei')}</option>
+              <option value="lin">{t('src.sender.lin')}</option>
+              <option value="stranger">{t('src.sender.stranger')}</option>
             </select>
             <span className="chip line">
               <label className="switch sm" style={{ fontSize: 11.5 }}>
                 <input type="checkbox" checked={asBot} onChange={event => setAsBot(event.target.checked)} />
                 <span className="track" />
-                以机器人身份
+                {t('src.asBot')}
               </label>
             </span>
             <span className="chip line">
               <label className="switch sm" style={{ fontSize: 11.5 }}>
                 <input type="checkbox" checked={mention} onChange={event => setMention(event.target.checked)} />
                 <span className="track" />
-                点名智能体
+                {t('src.mentionAgent')}
               </label>
             </span>
             <span className="topbar-spacer" />
-            <span className="faint" style={{ fontSize: 11 }}>⌘↵ 发送</span>
+            <span className="faint" style={{ fontSize: 11 }}>{t('src.sendHint')}</span>
             <Btn variant="primary" size="sm" onClick={() => void send()} disabled={sending || !draft.trim()}>
-              <Icon name="send" size={13} />发送
+              <Icon name="send" size={13} />{t('src.send')}
             </Btn>
           </div>
         </div>
@@ -240,6 +242,7 @@ function Conversation({ sourceId, notify }: { sourceId: string; notify: (text: s
 }
 
 function Message({ message }: { message: ForumMessage }) {
+  const { t } = useLocale()
   const agent = !message.human
   const initials = (message.actorName ?? message.actor).slice(0, 2).toUpperCase()
   return (
@@ -248,7 +251,7 @@ function Message({ message }: { message: ForumMessage }) {
       <div>
         <div className="meta">
           {message.actorName ?? message.actor}
-          {message.addressed ? ' · 点名' : ''}
+          {message.addressed ? t('src.suffix.addressed') : ''}
           {' · '}{fullTime(message.at)}
         </div>
         <div className="bubble">{message.text}</div>
