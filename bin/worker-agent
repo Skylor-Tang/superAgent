@@ -1,0 +1,3 @@
+#!/bin/sh
+# `workerCommand` points here. The work is in the .ts file next to this one, which Node runs directly.
+exec node "$(dirname "$0")/worker-agent.ts" "$@"

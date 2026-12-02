@@ -80,6 +80,23 @@ docs/              核心思想解读、复现对照、截图
 DESIGN.md          面板的设计变量与规则
 ```
 
+## 接一个真实的 worker
+
+`bin/worker-agent` 就是 `workerCommand` 的协议实现：执行器给它三个环境变量（`DSH_SUPERAGENT_TICKET`、
+`DSH_SUPERAGENT_DIR`、`INPUT`），它的 stdout 成为报告摘要，非零退出记 `failed`。
+
+```bash
+export SUPERAGENT_LLM_API_KEY=...            # 或 DEEPSEEK_API_KEY / OPENAI_API_KEY
+export SUPERAGENT_LLM_BASE_URL=https://api.deepseek.com/v1   # 可选，默认按 key 推断
+export SUPERAGENT_LLM_MODEL=deepseek-chat                     # 可选
+export DSH_SUPERAGENT_ROOT=/path/to/your/repo                 # worker 可以改动的仓库，默认当前目录
+npm start
+# 设置 → 执行：Worker 命令 = /绝对路径/bin/worker-agent
+```
+
+它在一轮里最多做 8 步：读 → 改 → 自己验证 → 用一段话汇报改了什么。所有工具都锁在 `DSH_SUPERAGENT_ROOT` 里，
+`../` 这种越界路径会被拒绝并回给模型，而不是被跟随。没配 key 时它直接以退出码 2 失败并说明原因，不会伪装成做完了。
+
 ## 验证
 
 ```bash
@@ -97,8 +114,8 @@ npm run web:build
   [复现对照](docs/001-reproduction.md)）。
 - Source 从 GitHub / 飞书换成**论坛对话区 + Webhook**：不需要任何第三方账号就能跑通全链路，同时保留
   「Source 是可插拔协议」这个要点。
-- 内建 worker 是**诚实的桩**：它写 `RESULT.md`、如实报告，但不改仓库。要接真实 agent，把命令填进
-  **设置 → 执行 → Worker 命令**，域层一行都不用改。
+- 内建 worker 是**诚实的桩**：它写 `RESULT.md`、如实报告，但不改文件。仓库里另带了 `bin/worker-agent`——一个真正的
+  worker（模型 + `read_file` / `write_file` / `list_dir` / `shell` 四个工具，见下一节）。域层一行都不用改。
 - 原项目里由 DeepSeek Harness 提供的「主 Session」在这里是进程内的一段代码（研判者 + 路由者），
   它同样没有实现权限，只有「判」与「路由」两种动作。
 

@@ -163,6 +163,14 @@ export class LocalExecutor implements Executor {
   }
 
   /**
+   * The text an Input carries: a Trigger's message, a note a person or the main Session wrote, or a bare text Input.
+   */
+  private textOf(input: TicketInput): string {
+    if (input.kind === 'trigger') return this.store.triggers.get(input.triggerId)?.text ?? ''
+    return input.kind === 'text' || input.kind === 'note' ? input.text : ''
+  }
+
+  /**
    * One worker turn: take the undelivered Inputs, report them delivered and read, do the work, then report. A turn is
    * cancellable by `stop`, and its abort is not a failure.
    */
@@ -176,9 +184,7 @@ export class LocalExecutor implements Executor {
       const input = ticket.inputs.find(item => item.id === id)
       return input ? [input] : []
     })
-    const texts = inputs.map(input => input.kind === 'trigger'
-      ? this.store.triggers.get(input.triggerId)?.text ?? ''
-      : input.kind === 'text' || input.kind === 'note' ? input.text : '')
+    const texts = inputs.map(input => this.textOf(input))
     const controller = new AbortController()
     this.turns.set(ticketId, controller)
     try {
@@ -186,7 +192,14 @@ export class LocalExecutor implements Executor {
       const lastText = texts.at(-1) ?? this.store.triggers.get(ticket.origin.triggerId)?.text ?? ''
       const result = settings.executor.workerCommand.trim()
         ? await this.run(settings.executor.workerCommand, ticket.execution!.directory,
-          { DSH_SUPERAGENT_TICKET: ticketId, DSH_SUPERAGENT_DIR: ticket.execution!.directory, INPUT: lastText }, controller.signal)
+          {
+            DSH_SUPERAGENT_TICKET: ticketId,
+            DSH_SUPERAGENT_DIR: ticket.execution!.directory,
+            // The checkout a worker may act in, so a `workerCommand` does not have to guess it from a Ticket's directory.
+            // An existing setting wins, which is how a deployment points workers at one repository.
+            DSH_SUPERAGENT_ROOT: process.env.DSH_SUPERAGENT_ROOT ?? process.cwd(),
+            INPUT: lastText,
+          }, controller.signal)
         : { code: 0, stdout: '', stderr: '' }
       if (controller.signal.aborted) return
       if (result.code !== 0) {
