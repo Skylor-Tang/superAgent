@@ -12,7 +12,7 @@ import { spawn } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Executor } from '../core/ports.ts'
-import type { Assignment, Ticket } from '../core/model.ts'
+import type { Assignment, Ticket, TicketInput } from '../core/model.ts'
 import type { EngineForExecutor } from '../core/engine.ts'
 import type { Settings } from './policy.ts'
 import type { Store } from './store.ts'
@@ -21,6 +21,14 @@ import type { HealthBoard } from './health.ts'
 import { reasonText } from '../core/reasons.ts'
 
 const NEEDS_CONFIRMATION = /(需要确认|确认一下|你确认|不确定|要不要|选哪个|which one|should i|do you want|can you confirm)/i
+
+/**
+ * Worker slots, as the one rule that decides whether a turn may start: `maxWorkers` slots hold the work a Trigger starts,
+ * and one extra slot is reserved for a person's own message. A house that is full still lets a person push their request
+ * forward, while an automated event waits for the next free slot.
+ */
+export const slotOpen = (used: number, max: number, byPerson: boolean): boolean =>
+  byPerson ? used <= max : used < max
 
 /** A directory name a person can recognise later: the title, slugged, plus the Ticket's short id. */
 export function ticketName(title: string, ticketId: string): string {
@@ -88,6 +96,34 @@ export class LocalExecutor implements Executor {
   activeCount(): number { return this.turns.size }
 
   /**
+   * Take a worker slot for the turn `ticketId` is about to run, or defer to the next pass.
+   *
+   * `maxWorkers` slots hold the work a Trigger starts. One extra slot is reserved for a person's own message, so a house
+   * that is full still lets a person push their request forward while automated events wait for the next free slot. A
+   * Ticket whose turn is still in `turns` holds its slot already, so its next turn needs no new one.
+   * @throws Later when no slot of the kind this turn may take is free.
+   */
+  private takeSlot(ticketId: string, byPerson: boolean): void {
+    if (this.turns.has(ticketId)) return
+    if (!slotOpen(this.turns.size, this.settings().executor.maxWorkers, byPerson)) {
+      throw new Later(byPerson ? 2_000 : 5_000, 'No worker slot')
+    }
+  }
+
+  /**
+   * Whether a person drove the work this turn is about: one of the Inputs still to hand the worker, or — for a Ticket that
+   * has handed it nothing yet — the Trigger the Ticket was created from.
+   */
+  private byPerson(ticket: Ticket): boolean {
+    const written = (input: TicketInput): boolean =>
+      input.kind === 'trigger' && (this.store.triggers.get(input.triggerId)?.human ?? false)
+    const undelivered = ticket.inputs.filter(input => ticket.undelivered.includes(input.id))
+    if (undelivered.some(written)) return true
+    const handedNothing = !ticket.inputs.some(input => input.kind === 'trigger')
+    return handedNothing && (this.store.triggers.get(ticket.origin.triggerId)?.human ?? false)
+  }
+
+  /**
    * Launch a pending Assignment: prepare the directory once, start the Assignment, then run a turn. A failed prepare
    * fails the Ticket and records the output; a full slot defers without counting a failure.
    */
@@ -97,7 +133,7 @@ export class LocalExecutor implements Executor {
     const assignment = ticket.assignments.find(item => item.id === payload.assignmentId)
     if (!assignment || assignment.state === 'ended') return
     const settings = this.settings()
-    if (this.turns.size >= settings.executor.maxWorkers && !this.turns.has(ticket.id)) throw new Later(5_000, 'No worker slot')
+    this.takeSlot(ticket.id, this.byPerson(ticket))
     const directory = ticket.execution?.directory
     if (!directory) throw new Error('The Ticket has no execution directory')
     mkdirSync(directory, { recursive: true })
@@ -122,8 +158,7 @@ export class LocalExecutor implements Executor {
     const ticket = this.store.tickets.get(payload.ticketId)
     const assignment = ticket?.assignments.find(item => item.id === payload.assignmentId)
     if (!ticket || ticket.ended || !assignment || assignment.state !== 'running') return
-    const settings = this.settings()
-    if (this.turns.size > settings.executor.maxWorkers) throw new Later(2_000, 'No worker slot')
+    this.takeSlot(ticket.id, this.byPerson(ticket))
     await this.turn(ticket.id, assignment.id, false)
   }
 
