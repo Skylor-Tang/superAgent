@@ -121,11 +121,15 @@ export interface Overview {
   recentTickets: TicketRow[]
 }
 
+export interface SecretView { has: boolean; hint: string }
+
 export interface FieldSpec {
   key: string
   label: Localized
   hint?: Localized
   type: 'text' | 'switch' | 'number' | 'rows'
+  /** A write-only text field: the panel reads `has`/`hint` from the source's `secrets`. */
+  secret?: true
   advanced?: true
   placeholder?: string
   rows?: { key: string; label: Localized; type: 'text' | 'switch'; placeholder?: string }[]
@@ -224,8 +228,8 @@ export interface SettingsView {
     llm: { judge: LlmEndpointView; worker: LlmEndpointView }
     sources: Record<string, { enabled: boolean; config: Record<string, unknown> }>
   }
-  blocks: { block: string; label: Localized; revision: number }[]
   sources: { id: string; kind: string; title: Localized; fields: FieldSpec[]; enabled: boolean; config: Record<string, unknown>
+    secrets: Record<string, SecretView>; scopes: { id: string; label: Localized; observed: boolean }[]
     policy: { allowed: { id: string; name?: string }[]; bots?: { id: string; name?: string }[]; admission: Record<string, Record<string, string>> }
     problem?: string }[]
   judge: { name: string; detail: string }

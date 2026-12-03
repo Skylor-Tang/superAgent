@@ -28,14 +28,20 @@ interface Box { outbox: Outbox; store: Store; effects: Effects }
 
 /** A Store, an Effects queue and an Outbox over a stub Source that answers per message id. */
 const harness = async (
-  answerOf: (id: string) => 'sent' | 'gone' | 'waiting',
+  answerOf: (id: string) => 'sent' | 'gone' | 'waiting' | Error,
   run: (box: Box) => Promise<void>,
 ): Promise<void> => {
   const dir = mkdtempSync(join(tmpdir(), 'superagent-outbox-'))
   const store = new Store(join(dir, 'state.sqlite'))
   const health = new HealthBoard()
   const effects = new Effects(store, health)
-  const registry = { send: async (sent: OutboundMessage) => answerOf(sent.id) } as unknown as SourceRegistry
+  const registry = {
+    send: async (sent: OutboundMessage) => {
+      const answer = answerOf(sent.id)
+      if (answer instanceof Error) throw answer
+      return answer
+    },
+  } as unknown as SourceRegistry
   const outbox = new Outbox(store, registry, health, effects)
   try {
     await run({ outbox, store, effects })
@@ -87,6 +93,27 @@ test('two replies queued for one conversation both go out', async () => {
     await drainUntil(effects, () => store.receipt('second')?.status === 'sent', 'the reply behind it to send')
     assert.equal(store.receipt('first')?.status, 'sent')
     assert.equal(store.receipt('second')?.status, 'sent')
+  })
+})
+
+test('a failed reply is visible, and later messages stop waiting after three attempts', async () => {
+  await harness(id => id === 'head' ? new Error('network down') : 'sent', async ({ outbox, store, effects }) => {
+    outbox.send(message('head'))
+    outbox.send(message('tail'))
+
+    await drainUntil(effects, () => (store.receipt('head')?.failures ?? 0) === 1, 'the first failed attempt')
+    assert.match(store.receipt('head')?.lastError ?? '', /network down/)
+    assert.ok(store.failingReceipts().some(receipt => receipt.id === 'head'), 'the failed reply is listed')
+
+    const retryDue = new Date(0).toISOString()
+    for (let failures = 2; failures <= 3; failures++) {
+      store.db.prepare("UPDATE effect SET due = ? WHERE kind = 'reply' AND key = 'head'").run(retryDue)
+      await drainUntil(effects, () => (store.receipt('head')?.failures ?? 0) === failures, `failure ${failures}`)
+    }
+    assert.equal(store.receiptBehind(TICKET, key, 'tail'), false, 'three failures release the later message')
+
+    store.db.prepare("UPDATE effect SET due = ? WHERE kind = 'reply' AND key = 'tail'").run(retryDue)
+    await drainUntil(effects, () => store.receipt('tail')?.status === 'sent', 'the tail to go out')
   })
 })
 

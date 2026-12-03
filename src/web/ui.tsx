@@ -1,8 +1,8 @@
 /** Shared building blocks: one place for the panel's marks, controls and time formatting. */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import type { Vars } from './locale.tsx'
 import type { MessageKey } from './locales/zh.ts'
-import type { Localized, Stage, TicketRow } from './types.ts'
+import type { Stage, TicketRow } from './types.ts'
 
 /* ---------------------------------------------------------------- 图标 */
 
@@ -63,11 +63,6 @@ export function SectionTitle({ children, hint }: { children: ReactNode; hint?: R
 }
 
 /* ---------------------------------------------------------------- 文案 */
-
-export const text = (value: Localized | undefined): string => {
-  if (value === undefined) return ''
-  return typeof value === 'string' ? value : value.zh
-}
 
 const STAGE_LABEL: Record<Stage['stage'], string> = { person: '待人工', working: '运行中', idle: '等待触发', ended: '已结束' }
 const ACTION_LABEL: Record<string, string> = {
@@ -368,17 +363,4 @@ export function Load({ active, max }: { active: number; max: number }) {
 /** Long message text, kept readable: paragraphs preserved, long tokens broken. */
 export function Prose({ children }: { children: string }) {
   return <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.6 }}>{children}</div>
-}
-
-/** A controlled number/text input that reports only valid values, so the save bar can say "no changes" honestly. */
-export function useDraft<T>(initial: T) {
-  const [value, setValue] = useState<T>(initial)
-  const [original, setOriginal] = useState<T>(initial)
-  const dirty = JSON.stringify(value) !== JSON.stringify(original)
-  const reset = (next: T) => { setValue(next); setOriginal(next) }
-  return { value, setValue, dirty, reset, original }
-}
-
-export function ScrollHint() {
-  return <div className="faint" style={{ fontSize: 11 }}>滚动查看更多</div>
 }

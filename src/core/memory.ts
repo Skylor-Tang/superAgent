@@ -24,8 +24,6 @@ export function MemoryRepositories(): Repositories & { triggers: Family<Trigger>
   let threads = family<Thread>(value => value.key)
   let tickets = family<Ticket>(value => value.id)
   let decisions = family<Decision>(value => value.id)
-  let depth = 0
-  let snapshots: (() => void)[] = []
 
   const snapshot = (): (() => void) => {
     const state = {
@@ -43,20 +41,12 @@ export function MemoryRepositories(): Repositories & { triggers: Family<Trigger>
 
   const repo: Repositories = {
     atomic<T>(work: () => T): T {
-      const restore = depth === 0 ? snapshot() : undefined
-      depth++
+      const restore = snapshot()
       try {
-        const result = work()
-        depth--
-        if (!depth) snapshots = []
-        return result
+        return work()
       } catch (error) {
-        depth--
-        if (restore) restore()
-        else snapshots.at(-1)?.()
+        restore()
         throw error
-      } finally {
-        void restoreLength()
       }
     },
     triggers: {
@@ -77,8 +67,9 @@ export function MemoryRepositories(): Repositories & { triggers: Family<Trigger>
       save: value => tickets.save(value),
       list: () => tickets.list(),
       open: () => tickets.list().filter(ticket => !ticket.ended),
-      active: () => tickets.list().filter(ticket => !ticket.ended
-        && (ticket.undelivered.length > 0 || ticket.assignments.some(a => a.state !== 'ended'))),
+      // An ended ticket with an undelivered message stays active so a pass can resume it after a pause.
+      active: () => tickets.list().filter(ticket =>
+        ticket.undelivered.length > 0 || ticket.assignments.some(a => a.state !== 'ended')),
     },
     decisions: {
       get: id => decisions.get(id),
@@ -87,7 +78,6 @@ export function MemoryRepositories(): Repositories & { triggers: Family<Trigger>
       list: () => decisions.list(),
     },
   }
-  function restoreLength(): void { snapshots = [] }
   Object.assign(repo.triggers, { dispositions })
   return repo as Repositories & { triggers: Family<Trigger> & { dispositions: Map<string, TriggerDisposition> } }
 }

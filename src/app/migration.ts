@@ -38,6 +38,17 @@ const addForumTopic = (db: DatabaseSync): void => {
   db.exec('ALTER TABLE forum_message ADD COLUMN topic TEXT')
 }
 
+/** Columns of the durable effect queue, guarded because a file may predate it. */
+const effectColumns = (db: DatabaseSync): string[] =>
+  (db.prepare('PRAGMA table_info(effect)').all() as { name: string }[]).map(found => found.name)
+
+/** Add `effect.generation` unless it is there, so a row replaced while a handler runs is a different row. */
+const addEffectGeneration = (db: DatabaseSync): void => {
+  if (!hasTable(db, 'effect')) return
+  if (effectColumns(db).includes('generation')) return
+  db.exec('ALTER TABLE effect ADD COLUMN generation INTEGER NOT NULL DEFAULT 0')
+}
+
 /**
  * The steps, oldest first. A step already applied is never replayed, so its `up` may assume the file is at
  * `version - 1` — except for the column guards above, which exist because an older build patched some of them ad hoc.
@@ -74,6 +85,37 @@ export const MIGRATIONS: Migration[] = [
     version: 2,
     what: 'a forum message remembers which topic inside its room it belongs to',
     up(db) { addForumTopic(db) },
+  },
+  {
+    version: 3,
+    what: 'an effect row replaced while a handler runs is a new generation',
+    up(db) { addEffectGeneration(db) },
+  },
+  {
+    version: 4,
+    what: 'triggers are indexed by thread and the hot pass reads have indexes',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS trigger_thread (thread TEXT NOT NULL, id TEXT NOT NULL, at TEXT NOT NULL,
+          PRIMARY KEY (thread, id));
+        CREATE INDEX IF NOT EXISTS trigger_thread_at ON trigger_thread (thread, at);
+      `)
+      if (hasTable(db, 'trigger')) {
+        db.exec(`
+          CREATE INDEX IF NOT EXISTS trigger_at ON trigger (at);
+          CREATE INDEX IF NOT EXISTS trigger_source ON trigger (source);
+          INSERT OR IGNORE INTO trigger_thread (thread, id, at)
+            SELECT json_extract(j.value, '$.source') || ':' || json_extract(j.value, '$.id'), t.id, t.at
+            FROM trigger t, json_each(t.json, '$.threads') j
+        `)
+      }
+      if (hasTable(db, 'ticket')) db.exec('CREATE INDEX IF NOT EXISTS ticket_open ON ticket (open); CREATE INDEX IF NOT EXISTS ticket_active ON ticket (active)')
+      if (hasTable(db, 'thread')) db.exec('CREATE INDEX IF NOT EXISTS thread_active ON thread (active)')
+      if (hasTable(db, 'decision')) db.exec(`
+        CREATE INDEX IF NOT EXISTS decision_at ON decision (at);
+        CREATE INDEX IF NOT EXISTS decision_kind ON decision (json_extract(json, '$.kind'), at)
+      `)
+    },
   },
 ]
 

@@ -20,9 +20,10 @@ const REPO = 'acme/web'
 
 interface Captured { method: string; path: string; authorization: string; body: string }
 
-/** A stand-in for the GitHub API: it records every call and answers `ok` unless the test says otherwise. */
+/** A stand-in for the GitHub API: it records every call, lists comments, and accepts a posted comment. */
 const stubApi = async (status = 201): Promise<{ base: string; calls: Captured[]; close(): Promise<void> }> => {
   const calls: Captured[] = []
+  const comments: { id: number; body: string }[] = []
   const server = createServer((request: IncomingMessage, response) => {
     let body = ''
     request.on('data', chunk => { body += String(chunk) })
@@ -31,7 +32,10 @@ const stubApi = async (status = 201): Promise<{ base: string; calls: Captured[];
         method: request.method ?? '', path: request.url ?? '',
         authorization: String(request.headers.authorization ?? ''), body,
       })
-      response.writeHead(status, { 'content-type': 'application/json' })
+      response.writeHead(request.method === 'GET' ? 200 : status, { 'content-type': 'application/json' })
+      if (request.method === 'GET') { response.end(JSON.stringify(comments)); return }
+      const posted = JSON.parse(body || '{}') as { body?: unknown }
+      comments.push({ id: comments.length + 1, body: typeof posted.body === 'string' ? posted.body : '' })
       response.end('{}')
     })
   })
@@ -158,13 +162,33 @@ test('a reply becomes a comment on the issue it came from, and a CI thread takes
         channel: { source: 'github', thread, address: { repo: REPO } },
       })
       assert.equal(await runtime.registry.send(message('issue#7')), 'sent')
-      assert.equal(api.calls.length, 1)
-      assert.equal(api.calls[0]?.path, `/repos/${REPO}/issues/7/comments`)
-      assert.equal(api.calls[0]?.authorization, 'Bearer test-token')
-      assert.deepEqual(JSON.parse(api.calls[0]?.body ?? '{}'), { body: '已修好，请复核。' })
+      const posted = api.calls.filter(call => call.method === 'POST')
+      assert.equal(posted.length, 1)
+      assert.equal(posted[0]?.path, `/repos/${REPO}/issues/7/comments`)
+      assert.equal(posted[0]?.authorization, 'Bearer test-token')
+      const body = JSON.parse(posted[0]?.body ?? '{}') as { body?: string }
+      assert.ok(body.body?.startsWith('已修好，请复核。'))
+      assert.match(body.body ?? '', /<!-- dsh-superagent:reply-issue#7 -->/)
 
       assert.equal(await runtime.registry.send(message('ci#main')), 'gone', 'a CI thread has no comment box')
-      assert.equal(api.calls.length, 1, 'nothing was posted for it')
+      assert.equal(api.calls.filter(call => call.method === 'POST').length, 1, 'nothing was posted for it')
+    })
+  } finally {
+    await api.close()
+  }
+})
+
+test('a retried comment is not posted twice', async () => {
+  const api = await stubApi()
+  try {
+    await withRuntime(api.base, async runtime => {
+      const message = {
+        id: 'reply-issue#7', kind: 'reply' as const, ticketId: 'ticket-1', text: '已修好，请复核。',
+        channel: { source: 'github', thread: 'issue#7', address: { repo: REPO } },
+      }
+      assert.equal(await runtime.registry.send(message), 'sent')
+      assert.equal(await runtime.registry.send(message), 'sent', 'the second attempt finds its marker')
+      assert.equal(api.calls.filter(call => call.method === 'POST').length, 1, 'only one comment was created')
     })
   } finally {
     await api.close()
@@ -181,9 +205,10 @@ test('an Issue that names the agent ends with a comment on that Issue', async ()
         issue('@superagent README.md 里的错别字请修复'), 'd-loop'))
       runtime.passes.wake()
 
-      await until(() => api.calls.length > 0, 'the reply comment to be posted')
-      const comment = JSON.parse(api.calls[0]?.body ?? '{}') as { body?: string }
-      assert.equal(api.calls[0]?.path, `/repos/${REPO}/issues/7/comments`, 'it went back to the Issue it came from')
+      await until(() => api.calls.some(call => call.method === 'POST'), 'the reply comment to be posted')
+      const posted = api.calls.find(call => call.method === 'POST')!
+      const comment = JSON.parse(posted.body || '{}') as { body?: string }
+      assert.equal(posted.path, `/repos/${REPO}/issues/7/comments`, 'it went back to the Issue it came from')
       assert.ok(comment.body && comment.body.length > 0, 'the comment carries the result')
 
       const ticket = runtime.store.tickets.list()[0]

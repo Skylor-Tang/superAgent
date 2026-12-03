@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { Engine } from '../core/engine.ts'
 import type { DomainEvent } from '../core/ports.ts'
 import type { Ticket } from '../core/model.ts'
-import { DEFAULTS, settingsPolicy, type Settings as AppSettings } from './policy.ts'
+import { DEFAULTS, settingsPolicy } from './policy.ts'
 import { Store } from './store.ts'
 import { HealthBoard } from './health.ts'
 import { Effects } from './effects.ts'
@@ -55,6 +55,8 @@ export class Runtime {
   readonly engine: Engine
   /** A judge a test pins, so the pipeline stays deterministic whatever the settings say. */
   private readonly judgeOverride?: Judge
+  /** The last configured judge, reused until its endpoint or prompt fingerprint changes. */
+  private judgeCache?: { key: string; judge: Judge }
   /** The prompt files this process reads, and where each came from. */
   readonly prompts: PromptState
   /** The last events the Engine emitted, for the panel's activity strip. Bounded, and lost on restart by design. */
@@ -66,7 +68,6 @@ export class Runtime {
     mkdirSync(options.stateDir, { recursive: true })
     this.store = new Store(join(options.stateDir, 'superagent.sqlite'))
     this.health.claim('runtime', 'the pass scheduler', 'runtime')
-    this.effects = new Effects(this.store, this.health)
 
     let settingsRef: Settings | undefined
     this.registry = new SourceRegistry(this.store, this.health, () => settingsRef!.current())
@@ -75,6 +76,8 @@ export class Runtime {
     this.registry.register(githubSource)
     this.settings = new Settings(this.store, this.registry, this.health)
     settingsRef = this.settings
+    // Paused processing holds every durable effect: assessments, launches, deliveries and replies.
+    this.effects = new Effects(this.store, this.health, () => this.settings.current().paused)
 
     // The judge reads files, so the words it reads are loaded and recorded before it can answer anything.
     this.prompts = this.loadPrompts(options.promptsDir)
@@ -231,12 +234,11 @@ export class Runtime {
   }
 
   async stop(): Promise<void> {
+    this.executor.stopAll('superagent stopped')
     this.passes.stop()
     await this.effects.stop()
     this.store.close()
   }
-
-  settingsView(): AppSettings { return this.settings.current() }
 
   /** Which judge answers, said plainly so the panel does not imply a model is thinking when it is not. */
   /**
@@ -248,7 +250,12 @@ export class Runtime {
   get judge(): Judge {
     if (this.judgeOverride) return this.judgeOverride
     const resolved = this.judgeEndpoint()
-    return resolved ? llmJudge(resolved.config, { prompts: () => this.prompts.texts }) : heuristicJudge
+    if (!resolved) return heuristicJudge
+    const key = [resolved.from, resolved.config.baseUrl, resolved.config.model, resolved.config.apiKey, this.prompts.fingerprint].join('\0')
+    if (this.judgeCache?.key === key) return this.judgeCache.judge
+    const judge = llmJudge(resolved.config, { prompts: () => this.prompts.texts })
+    this.judgeCache = { key, judge }
+    return judge
   }
 
   /** Which endpoint the judge would use, and whether the panel or the environment supplied it. */

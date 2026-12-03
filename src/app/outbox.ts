@@ -70,7 +70,16 @@ export class Outbox implements OutboxPort {
     const receipt = this.store.receipt(message.id)
     if (!receipt || receipt.status !== 'pending') return
     if (this.waitsBehind(receipt, message)) throw new Later(5_000, 'An earlier message waits')
-    const result = await this.registry.send(message)
+    let result: 'sent' | 'gone' | 'waiting'
+    try {
+      result = await this.registry.send(message)
+    } catch (error) {
+      // A delivery that failed (as opposed to a Source that is merely off) is a failed attempt on the receipt too:
+      // the panel shows it, and later messages stop waiting behind this one after the threshold.
+      this.store.receiptAttempt(message.id, error instanceof Error ? error.message : String(error),
+        new Date(Date.now() + 5_000).toISOString())
+      throw error
+    }
     if (result === 'sent') { this.store.receiptSettle(message.id, 'sent'); this.health.ok('reply'); return }
     if (result === 'waiting') throw new Later(5_000, 'The Source is off or unreachable')
     this.store.receiptSettle(message.id, 'dropped', result === 'gone' ? 'channelGone' : 'channelIgnored')

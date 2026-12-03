@@ -11,6 +11,7 @@
  */
 import type { ScopeResult } from '../../core/ports.ts'
 import type { SourceKind } from './kind.ts'
+import { sourceFetch } from './network.ts'
 
 /** The four rows of the admission table, in the order an incident usually arrives. */
 export type GithubRow = 'issue' | 'pr' | 'comment' | 'ci'
@@ -159,7 +160,7 @@ export const githubSource: SourceKind = {
     { key: 'repo', label: { zh: '仓库', en: 'Repository' }, type: 'text', placeholder: 'owner/name' },
     { key: 'agent', label: { zh: '智能体句柄', en: 'Agent handle' }, type: 'text', placeholder: 'superagent',
       hint: { zh: '消息里 @ 到它才算点名', en: 'A message is addressed when it mentions this handle' } },
-    { key: 'token', label: { zh: 'Token', en: 'Token' }, type: 'text', advanced: true,
+    { key: 'token', label: { zh: 'Token', en: 'Token' }, type: 'text', secret: true, advanced: true,
       hint: { zh: '只用于发评论；留空则回复进入等待', en: 'Only used to post comments; empty means replies wait' } },
     { key: 'apiBase', label: { zh: 'API 地址', en: 'API base' }, type: 'text', advanced: true, placeholder: 'https://api.github.com' },
     { key: 'rows', label: { zh: '入口', en: 'Entry points' }, type: 'rows', rows: [
@@ -227,18 +228,28 @@ export const githubSource: SourceKind = {
     const match = /^(issue|pr)#(\d+)$/.exec(message.channel.thread)
     if (!match) return 'gone'
     if (!settings.token) return 'waiting'
-    const [path, number] = [`${settings.apiBase}/repos/${settings.repo}/issues/${match[2]}`, match[2]]
-    void number
+    const path = `${settings.apiBase}/repos/${settings.repo}/issues/${match[2]}`
+    const headers = {
+      accept: 'application/vnd.github+json',
+      authorization: `Bearer ${settings.token}`,
+      'x-github-api-version': '2022-11-28',
+    }
+    // A retry after a timeout may follow a POST GitHub already accepted: the marker makes that visible before posting again.
+    const marker = `<!-- dsh-superagent:${message.id} -->`
     try {
-      const response = await fetch(`${path}/comments`, {
+      const listed = await sourceFetch(`${path}/comments?per_page=100`, { headers })
+      if (listed.status === 404 || listed.status === 410) return 'gone'
+      if (!listed.ok) return 'waiting'
+      const existing = await listed.json() as unknown
+      if (Array.isArray(existing) && existing.some(item => {
+        const body = item && typeof item === 'object' && 'body' in item ? item.body : undefined
+        return typeof body === 'string' && body.includes(marker)
+      })) return 'sent'
+
+      const response = await sourceFetch(`${path}/comments`, {
         method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/vnd.github+json',
-          authorization: `Bearer ${settings.token}`,
-          'x-github-api-version': '2022-11-28',
-        },
-        body: JSON.stringify({ body: message.text }),
+        headers: { ...headers, 'content-type': 'application/json' },
+        body: JSON.stringify({ body: `${message.text}\n\n${marker}` }),
       })
       if (response.status === 404 || response.status === 410) return 'gone'
       return response.ok ? 'sent' : 'waiting'

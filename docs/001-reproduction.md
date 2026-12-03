@@ -25,7 +25,7 @@
 | `src/app/assessment.ts` | `src/app/assessor.ts` | `MasterAssessor` 改名；`request` 入队 → 判定 → `decide`，截止时间从投递算起 |
 | `src/executor/dsh.ts` | `src/app/executor.ts` | 一个工单一个目录、准备命令、worker 槽位、报告、`workerCommand` |
 | `src/sources/kind.ts` + `registry.ts` | `src/app/sources/kind.ts` + `src/app/registry.ts` | `SourceKind` 协议、配置校验、接收范围、渠道、关闭线程 |
-| `src/sources/github*.ts`、`feishu*.ts` | `src/app/sources/forum.ts`、`hook.ts` | 两个真来源：产品内建对话（含话题）与 Webhook |
+| `src/sources/github*.ts`、`feishu*.ts` | `src/app/sources/github.ts`、`forum.ts`、`hook.ts` | 三个真来源：GitHub、产品内建对话（含话题）与 Webhook；飞书未复现 |
 | `src/client/**` | `src/web/**` | 六页控制台，同一条「三个问题」的信息结构 |
 | `src/kv.ts` | `src/app/store.ts` 的 `kv*` | 键值记录直接按前缀读取，没有单独的 `KV` 注册表 |
 | `docs/000`–`docs/008` | `docs/000-core-ideas.md`、本文件 | 思想解读 + 对照；不复制原文 |
@@ -100,9 +100,8 @@
 | --- | --- | --- |
 | 子 agent / 后台作业 30 分钟窗口 | 依赖宿主 | 回合同步完成，语义上等价于「无后台」 |
 | 会话预设与 `noWait` 守卫 | 依赖宿主 | 不存在主会话阻塞问题 |
-| 提示词版本与团队覆盖 | 需要一套编辑器 | 规则与执行环境可在面板改；提示词是代码里的文本 |
-| GitHub 通知游标、CI 指纹 | 依赖真实 API | 来源状态目录保留在 `kv`，AddSource 时可加 |
-| 多语言面板 | 单一中文界面 | 文案集中在 `ui.tsx` 与各页面常量 |
+| 完整的提示词版本编辑器 | 需要一套编辑器 | `prompts/` 可改、载入会记版本；团队分段仍以文件为准 |
+| GitHub 通知游标、CI 指纹 | 依赖真实 API | 来源状态目录保留在 `kv`；当前 GitHub 以 webhook 入站 |
 
 ## 4. 怎么扩展
 

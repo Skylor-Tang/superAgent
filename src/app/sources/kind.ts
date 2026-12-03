@@ -11,6 +11,8 @@ export interface FieldSpec {
   label: Localized
   hint?: Localized
   type: 'text' | 'switch' | 'number' | 'rows'
+  /** A text field whose value is write-only: the panel reads whether it is set, never the value. */
+  secret?: true
   advanced?: true
   placeholder?: string
   rows?: { key: string; label: Localized; type: 'text' | 'switch'; placeholder?: string }[]

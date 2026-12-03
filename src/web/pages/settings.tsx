@@ -8,7 +8,7 @@ import { api, useQuery } from '../api.ts'
 import type { PageProps } from '../page.ts'
 import { useLocale } from '../locale.tsx'
 import { Btn, Card, CardHead, Chip, Empty, Icon, Segmented, admissionZh, ago, fullTime } from '../ui.tsx'
-import type { FieldSpec, LlmEndpointView, SettingsView } from '../types.ts'
+import type { FieldSpec, LlmEndpointView, SecretView, SettingsView } from '../types.ts'
 import type { MessageKey } from '../locales/zh.ts'
 
 type Group = 'policy' | 'eval' | 'executor' | 'sources' | 'llm' | 'history'
@@ -253,6 +253,7 @@ function PolicyForm({ data, notify, reload }: { data: SettingsView; notify: (tex
 
 const rowsOf = (data: SettingsView, sourceId: string): string[] => {
   const source = data.sources.find(item => item.id === sourceId)
+  if (source?.scopes.length) return source.scopes.map(scope => scope.id)
   const rooms = (source?.config?.rooms ?? source?.config?.threads) as { id: string }[] | undefined
   return Array.isArray(rooms) ? rooms.map(room => room.id) : []
 }
@@ -357,7 +358,7 @@ function SourcesForm({ data, notify, reload }: { data: SettingsView; notify: (te
   const { t, pick } = useLocale()
   const [sourceId, setSourceId] = useState(data.sources[0]?.id ?? '')
   const source = data.sources.find(item => item.id === sourceId)
-  const stored = data.settings.sources[sourceId]
+  const stored = source ? { enabled: source.enabled, config: source.config } : undefined
   const [enabled, setEnabled] = useState(stored?.enabled ?? true)
   const [config, setConfig] = useState<Record<string, unknown>>(() => ({ ...(stored?.config ?? {}) }))
 
@@ -393,7 +394,8 @@ function SourcesForm({ data, notify, reload }: { data: SettingsView; notify: (te
             {source.problem ? <div className="tl-note err">{source.problem}</div> : null}
             <div className="settings-grid">
               {source.fields.map(field => (
-                <FieldEditor key={field.key} field={field} value={config[field.key]} onChange={next => setConfig(current => ({ ...current, [field.key]: next }))} />
+                <FieldEditor key={field.key} field={field} value={config[field.key]} secret={source.secrets[field.key]}
+                  onChange={next => setConfig(current => ({ ...current, [field.key]: next }))} />
               ))}
             </div>
           </>
@@ -409,10 +411,28 @@ function SourcesForm({ data, notify, reload }: { data: SettingsView; notify: (te
 const asLocalized = (value: unknown): { zh: string; en: string } | string | undefined =>
   typeof value === 'string' ? value : (value && typeof value === 'object' ? value as { zh: string; en: string } : undefined)
 
-function FieldEditor({ field, value, onChange }: { field: FieldSpec; value: unknown; onChange: (next: unknown) => void }) {
+function FieldEditor({ field, value, onChange, secret }: {
+  field: FieldSpec; value: unknown; onChange: (next: unknown) => void; secret?: SecretView
+}) {
   const { t, pick } = useLocale()
   const label = pick(asLocalized(field.label))
   const hint = pick(asLocalized(field.hint))
+  if (field.secret) {
+    return (
+      <div className="field">
+        <label>{label}</label>
+        <input type="password" value={typeof value === 'string' ? value : ''} autoComplete="off"
+          placeholder={value === null ? t('src.secret.willClear')
+            : secret?.has ? t('src.secret.saved', { hint: secret.hint }) : t('src.secret.empty')}
+          onChange={event => onChange(event.target.value)} />
+        <div className="row" style={{ gap: 6 }}>
+          <Btn size="sm" variant="ghost" disabled={!secret?.has || value === null}
+            onClick={() => onChange(null)}>{t('src.secret.clear')}</Btn>
+          {hint ? <span className="hint">{hint}</span> : null}
+        </div>
+      </div>
+    )
+  }
   if (field.type === 'switch') {
     return (
       <div className="field">
@@ -427,8 +447,27 @@ function FieldEditor({ field, value, onChange }: { field: FieldSpec; value: unkn
     )
   }
   if (field.type === 'rows') {
-    const rows = Array.isArray(value) ? value as Record<string, unknown>[] : []
     const columns = field.rows ?? []
+    // A map of switches, such as GitHub's four entry points, is edited as toggles rather than as rows to add or remove.
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      const map = value as Record<string, unknown>
+      return (
+        <div className="field">
+          <label>{label}</label>
+          <div className="stack tight">
+            {columns.map(column => (
+              <label className="switch" key={column.key}>
+                <input type="checkbox" checked={!!map[column.key]} onChange={event => onChange({ ...map, [column.key]: event.target.checked })} />
+                <span className="track" />
+                <span style={{ fontSize: 11.5 }}>{pick(asLocalized(column.label))}</span>
+              </label>
+            ))}
+          </div>
+          {hint ? <div className="hint">{hint}</div> : null}
+        </div>
+      )
+    }
+    const rows = Array.isArray(value) ? value as Record<string, unknown>[] : []
     return (
       <div className="field">
         <label>{label}</label>
@@ -489,6 +528,7 @@ function LlmForm({ data, notify, reload }: { data: SettingsView; notify: (text: 
   const [value, setValue] = useState(stored)
   const save = useSaver('llm', data.revision, notify, reload)
   const dirty = JSON.stringify(value) !== JSON.stringify(stored)
+  useEffect(() => { setValue(stored) }, [data.revision])
 
   const patch = (name: 'judge' | 'worker', part: Partial<EndpointDraft>): void => {
     setValue(current => name === 'judge'

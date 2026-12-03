@@ -19,9 +19,11 @@ const FILTERS = [
 
 type Filter = (typeof FILTERS)[number]['value']
 
+const filterOf = (value: string | undefined): Filter | undefined => FILTERS.find(item => item.value === value)?.value
+
 export function ExecutionPage({ param, go, notify, state }: PageProps) {
   const { t } = useLocale()
-  const [filter, setFilter] = useState<Filter>('open')
+  const [filter, setFilter] = useState<Filter>(() => filterOf(param) ?? 'open')
   const [paused, setPaused] = useState<boolean | undefined>(state?.paused)
   const [confirmStop, setConfirmStop] = useState(false)
   const tickets = useQuery(() => api.tickets(filter), [filter], 3_000)
@@ -34,9 +36,13 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
     working: count(row => row.stage.stage === 'working' && row.stage.action !== 'queued'),
     idle: count(row => row.stage.stage === 'idle'),
   }
-  const [selected, setSelected] = useState<string | undefined>(param)
+  const [selected, setSelected] = useState<string | undefined>(() => param && !filterOf(param) ? param : undefined)
 
-  useEffect(() => { if (param) setSelected(param) }, [param])
+  useEffect(() => {
+    const next = filterOf(param)
+    if (next) { setFilter(next); setSelected(undefined) }
+    else if (param) setSelected(param)
+  }, [param])
   useEffect(() => { if (paused === undefined && state) setPaused(state.paused) }, [state, paused])
 
   const detail = useQuery(() => selected ? api.ticket(selected) : Promise.resolve(undefined), [selected], 2_500)

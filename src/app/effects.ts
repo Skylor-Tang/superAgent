@@ -40,13 +40,18 @@ export class Effects {
   private running = 0
   private draining = false
   private readonly active = new Map<string, number>()
+  /** A row already being handled is not started again until that attempt finishes. */
+  private readonly inFlight = new Set<string>()
 
   private readonly store: Store
   private readonly health: HealthBoard
+  /** Processing holds every kind of effect: no new work starts until it resumes. */
+  private readonly paused: () => boolean
 
-  constructor(store: Store, health: HealthBoard) {
+  constructor(store: Store, health: HealthBoard, paused: () => boolean = () => false) {
     this.store = store
     this.health = health
+    this.paused = paused
   }
 
   register(kind: string, options: EffectOptions): void {
@@ -73,7 +78,7 @@ export class Effects {
 
   /** One pass. Public so a test or a command can force work without waiting for the timer. */
   async drain(): Promise<void> {
-    if (this.draining) return
+    if (this.draining || this.paused()) return
     const rows = this.store.effectDue(40)
     for (const row of rows) {
       const options = this.kinds.get(row.kind)
@@ -82,28 +87,33 @@ export class Effects {
       if (options.ordered ? active > 0 : active >= options.concurrency) continue
       // A later row of a kind that failed earlier in this pass would run out of order.
       if (options.ordered && rows.some(other => other.kind === row.kind && other.attempts > 0 && other.seq < row.seq)) continue
+      const key = `${row.kind}\u0000${row.key}`
+      if (this.inFlight.has(key)) continue
+      this.inFlight.add(key)
       this.active.set(row.kind, active + 1)
       this.running++
       void this.run(row, options).finally(() => {
+        this.inFlight.delete(key)
         this.active.set(row.kind, (this.active.get(row.kind) ?? 1) - 1)
         this.running--
       })
     }
   }
 
-  private async run(row: { kind: string; key: string; payload: string; attempts: number }, options: EffectOptions): Promise<void> {
+  private async run(row: { kind: string; key: string; payload: string; attempts: number; generation: number }, options: EffectOptions): Promise<void> {
     try {
       await options.handler(JSON.parse(row.payload), { kind: row.kind, key: row.key })
-      this.store.effectDone(row.kind, row.key)
+      // A row replaced while this handler ran is a different piece of work: leave it for the next pass.
+      this.store.effectDone(row.kind, row.key, row.generation)
       this.health.ok(row.kind)
     } catch (error) {
       if (error instanceof Later) {
-        this.store.effectDefer(row.kind, row.key, new Date(Date.now() + error.retryAfterMs).toISOString())
+        this.store.effectDefer(row.kind, row.key, new Date(Date.now() + error.retryAfterMs).toISOString(), row.generation)
         return
       }
       const attempts = row.attempts + 1
       const delay = Math.min(options.backoffMs * 2 ** (attempts - 1), options.maxMs)
-      this.store.effectFailed(row.kind, row.key, error instanceof Error ? error.message : String(error), new Date(Date.now() + delay).toISOString())
+      this.store.effectFailed(row.kind, row.key, error instanceof Error ? error.message : String(error), new Date(Date.now() + delay).toISOString(), row.generation)
       this.health.fail(row.kind, `${row.kind} failed ${attempts} time(s): ${error instanceof Error ? error.message : String(error)}`)
     }
   }

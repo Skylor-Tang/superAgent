@@ -30,6 +30,8 @@ test('a fresh file ends at the newest version, with every table and column it ne
       assert.equal(schemaVersion(db), SCHEMA_VERSION)
       assert.ok(tables(db).includes('forum_message'))
       assert.ok(columns(db, 'forum_message').includes('topic'), 'the newest step reached the column')
+      assert.ok(columns(db, 'effect').includes('generation'), 'an effect row can be replaced while its handler runs')
+      assert.ok(tables(db).includes('trigger_thread'), 'triggers are indexed by thread')
       assert.deepEqual(runMigrations(db), [], 'a second start replays nothing')
 
       const recorded = db.prepare("SELECT value FROM meta WHERE key = 'applied.1'").get() as { value?: string }
@@ -73,8 +75,29 @@ test('a file that records its version in the old key-value table is upgraded in 
         INSERT INTO kv (key, value) VALUES ('schema', '2');
       `)
       assert.equal(schemaVersion(db), 2, 'the old record is still read')
-      assert.deepEqual(runMigrations(db), [], 'steps that already landed are not replayed')
+      assert.deepEqual(runMigrations(db), [3, 4], 'only the steps after the recorded version are applied')
+      assert.equal(schemaVersion(db), SCHEMA_VERSION)
     } finally { db.close() }
+  })
+})
+
+test('a trigger written before the thread index is indexed on open', async () => {
+  await withDir(async dir => {
+    const file = join(dir, 'v3.sqlite')
+    const old = new DatabaseSync(file)
+    old.exec(`
+      CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE trigger (id TEXT PRIMARY KEY, at TEXT NOT NULL, source TEXT NOT NULL, json TEXT NOT NULL);
+      INSERT INTO meta (key, value) VALUES ('schema', '3');
+      INSERT INTO trigger (id, at, source, json) VALUES ('t1', '2026-01-01T00:00:00.000Z', 'forum',
+        '{"id":"t1","source":"forum","threads":[{"source":"forum","id":"general"}],"at":"2026-01-01T00:00:00.000Z","text":"before the index"}');
+    `)
+    old.close()
+
+    const store = new Store(file)
+    try {
+      assert.deepEqual(store.triggerThread('forum:general').map(trigger => trigger.id), ['t1'], 'the migration backfilled the index')
+    } finally { store.close() }
   })
 })
 

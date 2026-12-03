@@ -43,6 +43,8 @@ export function ticketName(title: string, ticketId: string): string {
  */
 export class LocalExecutor implements Executor {
   private readonly turns = new Map<string, AbortController>()
+  /** Tickets holding a slot from launch or wake until their turn ends, including preparation. */
+  private readonly busy = new Set<string>()
   private readonly store: Store
   private readonly effects: Effects
   private readonly engine: () => EngineForExecutor
@@ -93,22 +95,30 @@ export class LocalExecutor implements Executor {
     this.turns.delete(ticket.id)
   }
 
+  /** Abort every running worker turn, so a host stop does not wait for a long command to finish. */
+  stopAll(reason = 'superagent stopped'): void {
+    for (const [ticketId, controller] of this.turns) controller.abort(new Error(`${reason} (${ticketId})`))
+    this.turns.clear()
+  }
+
   /** How many workers hold a slot right now, for the panel's load figure. */
-  activeCount(): number { return this.turns.size }
+  activeCount(): number { return this.busy.size }
 
   /**
-   * Take a worker slot for the turn `ticketId` is about to run, or defer to the next pass.
+   * Reserve a worker slot for the launch or wake `ticketId` is about to run, or defer to the next pass.
    *
    * `maxWorkers` slots hold the work a Trigger starts. One extra slot is reserved for a person's own message, so a house
-   * that is full still lets a person push their request forward while automated events wait for the next free slot. A
-   * Ticket whose turn is still in `turns` holds its slot already, so its next turn needs no new one.
-   * @throws Later when no slot of the kind this turn may take is free.
+   * that is full still lets a person push their request forward while automated events wait for the next free slot. The
+   * reservation starts before preparation, and a second launch or delivery for the same Ticket waits for the first turn
+   * to end: one Ticket never runs two workers at once.
+   * @throws Later when the Ticket already holds a slot, or no slot of the kind this turn may take is free.
    */
   private takeSlot(ticketId: string, byPerson: boolean): void {
-    if (this.turns.has(ticketId)) return
-    if (!slotOpen(this.turns.size, this.settings().executor.maxWorkers, byPerson)) {
+    if (this.busy.has(ticketId)) throw new Later(200, 'A turn is already running')
+    if (!slotOpen(this.busy.size, this.settings().executor.maxWorkers, byPerson)) {
       throw new Later(byPerson ? 2_000 : 5_000, 'No worker slot')
     }
+    this.busy.add(ticketId)
   }
 
   /**
@@ -134,24 +144,33 @@ export class LocalExecutor implements Executor {
     const assignment = ticket.assignments.find(item => item.id === payload.assignmentId)
     if (!assignment || assignment.state === 'ended') return
     const settings = this.settings()
+    if (settings.paused) throw new Later(5_000, 'Processing is paused')
     this.takeSlot(ticket.id, this.byPerson(ticket))
-    const directory = ticket.execution?.directory
-    if (!directory) throw new Error('The Ticket has no execution directory')
-    mkdirSync(directory, { recursive: true })
-    if (!this.store.kvGet(`prepared:${ticket.id}`)) {
-      if (settings.executor.prepare.trim()) {
-        const result = await this.run(settings.executor.prepare, directory, undefined)
-        if (result.code !== 0) {
-          this.engine().report(ticket.id, { state: 'failed', summary: `准备命令失败（退出码 ${result.code}）：${result.stderr.slice(-400)}` })
-          this.health.fail('worker', 'a prepare command failed')
-          return
+    try {
+      const directory = ticket.execution?.directory
+      if (!directory) throw new Error('The Ticket has no execution directory')
+      mkdirSync(directory, { recursive: true })
+      if (!this.store.kvGet(`prepared:${ticket.id}`)) {
+        if (settings.executor.prepare.trim()) {
+          const result = await this.run(settings.executor.prepare, directory, undefined)
+          if (result.code !== 0) {
+            this.engine().report(ticket.id, { state: 'failed', summary: `准备命令失败（退出码 ${result.code}）：${result.stderr.slice(-400)}` })
+            this.health.fail('worker', 'a prepare command failed')
+            return
+          }
         }
+        this.store.kvSet(`prepared:${ticket.id}`, this.now())
       }
-      this.store.kvSet(`prepared:${ticket.id}`, this.now())
+      // The Ticket may have ended, or processing may have paused, while preparation ran: start no turn for it.
+      const current = this.store.tickets.get(ticket.id)
+      if (!current || current.ended) return
+      if (this.settings().paused) throw new Later(5_000, 'Processing is paused')
+      writeFileSync(join(directory, 'assignment.md'), this.assignmentText(ticket))
+      this.engine().assignmentStarted(ticket.id, assignment.id)
+      await this.turn(ticket.id, assignment.id, true)
+    } finally {
+      this.busy.delete(ticket.id)
     }
-    writeFileSync(join(directory, 'assignment.md'), this.assignmentText(ticket))
-    this.engine().assignmentStarted(ticket.id, assignment.id)
-    await this.turn(ticket.id, assignment.id, true)
   }
 
   /** Hand a Ticket's waiting Inputs to the running Assignment, then run another turn. */
@@ -159,8 +178,13 @@ export class LocalExecutor implements Executor {
     const ticket = this.store.tickets.get(payload.ticketId)
     const assignment = ticket?.assignments.find(item => item.id === payload.assignmentId)
     if (!ticket || ticket.ended || !assignment || assignment.state !== 'running') return
+    if (this.settings().paused) throw new Later(5_000, 'Processing is paused')
     this.takeSlot(ticket.id, this.byPerson(ticket))
-    await this.turn(ticket.id, assignment.id, false)
+    try {
+      await this.turn(ticket.id, assignment.id, false)
+    } finally {
+      this.busy.delete(ticket.id)
+    }
   }
 
   /**
@@ -178,6 +202,8 @@ export class LocalExecutor implements Executor {
   private async turn(ticketId: string, assignmentId: string, launch: boolean): Promise<void> {
     const ticket = this.store.tickets.get(ticketId)
     if (!ticket || ticket.ended) return
+    const settings = this.settings()
+    if (settings.paused) throw new Later(5_000, 'Processing is paused')
     const ids = [...ticket.undelivered]
     if (!launch) this.engine().inputsDelivered(ticketId, assignmentId, ids)
     this.engine().inputsRead(ticketId, ids)
@@ -189,7 +215,6 @@ export class LocalExecutor implements Executor {
     const controller = new AbortController()
     this.turns.set(ticketId, controller)
     try {
-      const settings = this.settings()
       const lastText = texts.at(-1) ?? this.store.triggers.get(ticket.origin.triggerId)?.text ?? ''
       const result = settings.executor.workerCommand.trim()
         ? await this.run(settings.executor.workerCommand, ticket.execution!.directory,

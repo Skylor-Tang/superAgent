@@ -7,6 +7,7 @@
  */
 import type { ScopeResult } from '../../core/ports.ts'
 import type { SourceKind } from './kind.ts'
+import { sourceFetch } from './network.ts'
 
 export interface HookConfig { kind: 'hook'; sink: string; observeAll: boolean; threads: { id: string; name: string }[] }
 
@@ -72,7 +73,7 @@ export const hookSource: SourceKind = {
     const sink = asConfig(config).sink
     if (!sink) return 'waiting'
     try {
-      const response = await fetch(sink, {
+      const response = await sourceFetch(sink, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id: message.id, thread: message.channel.thread, text: message.text, kind: message.kind, ticket: message.ticketId }),
       })

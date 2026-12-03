@@ -10,6 +10,7 @@ import { ticketStage, canRetry, type TicketStage } from '../core/stage.ts'
 import { reasonText } from '../core/reasons.ts'
 import { LIMITS } from './limits.ts'
 import { redactLlm } from './llm.ts'
+import { redactFields } from './secrets.ts'
 import type { Runtime } from './runtime.ts'
 import type { Health } from './health.ts'
 import type { Receipt } from './store.ts'
@@ -101,7 +102,6 @@ export function createViews(runtime: Runtime) {
 
   const tickets = () => store.tickets.list()
   const threads = () => store.threads.list()
-  const decisions = () => store.decisions.list(500)
 
   const labelOf = (key: string) => threadLabel(store.threads.get(key), key)
 
@@ -198,16 +198,18 @@ export function createViews(runtime: Runtime) {
         blocked: needsPerson.filter(row => row.stage.stage === 'person' && row.stage.action === 'blocked').length,
         failed: needsPerson.filter(row => row.stage.stage === 'person' && row.stage.action === 'failed').length,
       }
-      const recent = store.triggersSince(since())
+      const sinceValue = since()
+      const recent = store.triggersSince(sinceValue)
+      const judged = store.decisionFlow(sinceValue)
       const flow = {
         received: recent.length,
         filtered: recent.filter(item => item.disposition?.filtered).length,
         fannedOut: recent.filter(item => (item.disposition?.fanout.length ?? 0) > 0).length,
-        decisions: decisions().filter(decision => decision.at >= since()).length,
-        accepted: decisions().filter(decision => decision.at >= since() && decision.kind === 'accept').length,
-        ignored: decisions().filter(decision => decision.at >= since() && decision.kind === 'ignore').length,
-        stopped: decisions().filter(decision => decision.at >= since() && decision.kind === 'stop').length,
-        unavailable: decisions().filter(decision => decision.at >= since() && decision.kind === 'unavailable' && !decision.dismissed).length,
+        decisions: judged.judged,
+        accepted: judged.accepted,
+        ignored: judged.ignored,
+        stopped: judged.stopped,
+        unavailable: judged.unavailable,
       }
       const settings = runtime.settings.current()
       return {
@@ -239,7 +241,7 @@ export function createViews(runtime: Runtime) {
           description: instance.kind.description,
           enabled: instance.enabled,
           ...instance.problem ? { problem: instance.problem } : {},
-          config: instance.config,
+          config: redactFields(instance.kind.fields, instance.config).config,
           fields: instance.kind.fields,
           scopes: instance.scopes,
           counts: {
@@ -316,8 +318,8 @@ export function createViews(runtime: Runtime) {
 
     /** Question 2, part three: the Decisions, by what was decided. */
     decisions(filter: 'all' | 'accept' | 'ignore' | 'stop' | 'unavailable' = 'all') {
-      const rows = decisions().map(decisionRow)
-      return { items: filter === 'all' ? rows : rows.filter(row => row.kind === filter), total: rows.length }
+      const kind = filter === 'all' ? undefined : filter
+      return { items: store.decisions.byKind(kind).map(decisionRow), total: store.decisions.count(kind) }
     },
 
     /** Question 1, part two: the Tickets, by stage. */
@@ -386,23 +388,29 @@ export function createViews(runtime: Runtime) {
     /** Question 2, part four: settings and their history, plus the two facts a save needs. */
     settings() {
       const settings = runtime.settings.current()
+      // The panel reads this, so keys and Source credentials are replaced by facts about them before they leave the server.
+      const redactedSettings = {
+        ...settings,
+        llm: redactLlm(settings.llm),
+        sources: Object.fromEntries(Object.entries(settings.sources).map(([id, instance]) => {
+          const kind = runtime.registry.instance(id)?.kind
+          return [id, { ...instance, config: kind ? redactFields(kind.fields, instance.config).config : instance.config }]
+        })),
+      }
       return {
         revision: runtime.settings.revision(),
         policyVersion: runtime.settings.version(),
-        // The panel reads this, so the keys are replaced by a fact about them before they leave the server.
-        settings: { ...settings, llm: redactLlm(settings.llm) },
-        blocks: [
-          { block: 'policy', label: { zh: '授权规则', en: 'Rules' }, revision: runtime.settings.revision() },
-          { block: 'eval', label: { zh: '评估', en: 'Eval' }, revision: runtime.settings.revision() },
-          { block: 'executor', label: { zh: '执行', en: 'Execution' }, revision: runtime.settings.revision() },
-        ],
-        sources: runtime.registry.instances().map(instance => ({
-          id: instance.id, kind: instance.kind.id, title: instance.kind.title, fields: instance.kind.fields,
-          enabled: settings.sources[instance.id]?.enabled ?? false,
-          config: settings.sources[instance.id]?.config ?? {},
-          policy: settings.policy.sources[instance.id] ?? { allowed: [], admission: {} },
-          ...instance.problem ? { problem: instance.problem } : {},
-        })),
+        settings: redactedSettings,
+        sources: runtime.registry.instances().map(instance => {
+          const redacted = redactFields(instance.kind.fields, settings.sources[instance.id]?.config ?? {})
+          return {
+            id: instance.id, kind: instance.kind.id, title: instance.kind.title, fields: instance.kind.fields,
+            enabled: settings.sources[instance.id]?.enabled ?? false,
+            config: redacted.config, secrets: redacted.secrets, scopes: instance.scopes,
+            policy: settings.policy.sources[instance.id] ?? { allowed: [], admission: {} },
+            ...instance.problem ? { problem: instance.problem } : {},
+          }
+        }),
         judge: runtime.judgeLabel(),
         stateDir: runtime.stateDir,
       }
@@ -415,8 +423,7 @@ export function createViews(runtime: Runtime) {
       const needle = query.trim().toLowerCase()
       if (!needle) return { triggers: [], threads: [], tickets: [] }
       return {
-        triggers: store.triggers.list().filter(trigger => trigger.id.toLowerCase().includes(needle) || trigger.text.toLowerCase().includes(needle))
-          .slice(0, 8).map(triggerRow),
+        triggers: store.searchTriggers(needle, 8).map(triggerRow),
         threads: threads().filter(thread => thread.key.toLowerCase().includes(needle) || threadLabel(thread, thread.key).toLowerCase().includes(needle))
           .slice(0, 6).map(thread => ({ key: thread.key, label: threadLabel(thread, thread.key), source: thread.ref.source })),
         tickets: tickets().filter(ticket => ticket.title.toLowerCase().includes(needle) || ticket.id.includes(needle))

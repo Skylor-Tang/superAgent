@@ -32,7 +32,7 @@ export function OverviewPage({ go, reload, state }: PageProps) {
               answer: data!.byAction.answer, review: data!.byAction.review, blocked: data!.byAction.blocked + data!.byAction.failed,
             })
             : t('ov.needsPerson.empty')}
-          onClick={() => go('execution')}
+          onClick={() => go('execution', 'person')}
         />
         <Metric
           k={t('ov.running')} v={data ? `${data.load.working + data.load.idle}` : '—'}

@@ -32,7 +32,7 @@ type OutboxRow = { json: string; status: string; attempts: number; failures: num
 
 const OUTBOX_COLUMNS = 'json, status, attempts, failures, due, dropped_reason'
 
-export type EffectRow = { kind: string; key: string; payload: string; seq: number; due: string; attempts: number; error?: string }
+export type EffectRow = { kind: string; key: string; payload: string; seq: number; generation: number; due: string; attempts: number; error?: string }
 export interface SettingsVersion { revision: number; at: string; origin: SettingsOrigin; json: string; summary: string }
 export type ForumMessage = {
   id: string; actor: string; actorName?: string; human: boolean; text: string; addressed?: string; at: string; kind: string
@@ -130,6 +130,9 @@ export class Store implements Repositories {
     save: (trigger: Trigger): void => {
       this.db.prepare('INSERT OR REPLACE INTO trigger (id, at, source, json) VALUES (?, ?, ?, ?)')
         .run(trigger.id, trigger.at, trigger.source, JSON.stringify(trigger))
+      this.db.prepare('DELETE FROM trigger_thread WHERE id = ?').run(trigger.id)
+      const insert = this.db.prepare('INSERT OR REPLACE INTO trigger_thread (thread, id, at) VALUES (?, ?, ?)')
+      for (const ref of trigger.threads) insert.run(`${ref.source}:${ref.id}`, trigger.id, trigger.at)
     },
     list: (): Trigger[] => Store.parseAll<Trigger>(this.all<{ json: string }>('SELECT json FROM trigger ORDER BY at DESC, id DESC')),
     disposition: (id: string): TriggerDisposition | undefined =>
@@ -154,7 +157,8 @@ export class Store implements Repositories {
     get: (id: string): Ticket | undefined => this.json<Ticket>('SELECT json FROM ticket WHERE id = ?', id),
     save: (ticket: Ticket): void => {
       const open = ticket.ended ? 0 : 1
-      const active = !ticket.ended && (ticket.undelivered.length > 0 || ticket.assignments.some(a => a.state !== 'ended')) ? 1 : 0
+      // An ended Ticket with an undelivered message is active too: a pass must be able to resume it after a pause.
+      const active = ticket.undelivered.length > 0 || ticket.assignments.some(a => a.state !== 'ended') ? 1 : 0
       this.db.prepare('INSERT OR REPLACE INTO ticket (id, open, active, json) VALUES (?, ?, ?, ?)')
         .run(ticket.id, open, active, JSON.stringify(ticket))
     },
@@ -171,6 +175,28 @@ export class Store implements Repositories {
     },
     byThread: (key: string): Decision[] => Store.parseAll<Decision>(this.all<{ json: string }>('SELECT json FROM decision WHERE thread_key = ? ORDER BY at, id', key)),
     list: (limit = 200): Decision[] => Store.parseAll<Decision>(this.all<{ json: string }>('SELECT json FROM decision ORDER BY at DESC, id LIMIT ?', limit)),
+    byKind: (kind: string | undefined, limit = 500): Decision[] => kind
+      ? Store.parseAll<Decision>(this.all<{ json: string }>(
+        "SELECT json FROM decision WHERE json_extract(json, '$.kind') = ? ORDER BY at DESC, id LIMIT ?", kind, limit))
+      : Store.parseAll<Decision>(this.all<{ json: string }>('SELECT json FROM decision ORDER BY at DESC, id LIMIT ?', limit)),
+    count: (kind?: string): number => Number(this.one<{ n: number }>(kind
+      ? "SELECT COUNT(*) AS n FROM decision WHERE json_extract(json, '$.kind') = ?"
+      : 'SELECT COUNT(*) AS n FROM decision', ...(kind ? [kind] : []))?.n ?? 0),
+  }
+
+  /** Counts of the Decisions in a window, from SQL rather than a capped in-memory list. */
+  decisionFlow(since: string): { judged: number; accepted: number; ignored: number; stopped: number; unavailable: number } {
+    const row = this.one<{ judged: number; accepted: number; ignored: number; stopped: number; unavailable: number }>(
+      `SELECT COUNT(*) AS judged,
+        SUM(json_extract(json, '$.kind') = 'accept') AS accepted,
+        SUM(json_extract(json, '$.kind') = 'ignore') AS ignored,
+        SUM(json_extract(json, '$.kind') = 'stop') AS stopped,
+        SUM(json_extract(json, '$.kind') = 'unavailable' AND json_extract(json, '$.dismissed') IS NULL) AS unavailable
+       FROM decision WHERE at >= ?`, since)
+    return {
+      judged: Number(row?.judged ?? 0), accepted: Number(row?.accepted ?? 0), ignored: Number(row?.ignored ?? 0),
+      stopped: Number(row?.stopped ?? 0), unavailable: Number(row?.unavailable ?? 0),
+    }
   }
 
   // -------------------------------------------------------------- key-value
@@ -193,49 +219,40 @@ export class Store implements Repositories {
   // -------------------------------------------------------------- effects
 
   effectDue(limit = 20): EffectRow[] {
-    return this.all<EffectRow>('SELECT kind, key, payload, seq, due, attempts, error FROM effect WHERE due <= ? ORDER BY seq LIMIT ?',
+    return this.all<EffectRow>('SELECT kind, key, payload, seq, generation, due, attempts, error FROM effect WHERE due <= ? ORDER BY seq LIMIT ?',
       new Date().toISOString(), limit)
   }
 
   effectPut(kind: string, key: string, payload: unknown, due: string, options: { replaceDue?: boolean } = {}): void {
     const existing = this.one<{ seq: number; due: string }>('SELECT seq, due FROM effect WHERE kind = ? AND key = ?', kind, key)
     if (existing) {
-      // Enqueuing the same waiting key replaces its payload and makes it due, without changing queue order.
+      // Enqueuing the same waiting key replaces its payload and makes it due, without changing queue order. The new
+      // generation tells a handler that was already running that its row is no longer the one it started.
       const nextDue = options.replaceDue === false ? existing.due : due
-      this.db.prepare('UPDATE effect SET payload = ?, due = ? WHERE kind = ? AND key = ?')
+      this.db.prepare('UPDATE effect SET payload = ?, due = ?, generation = generation + 1, attempts = 0, error = \'\' WHERE kind = ? AND key = ?')
         .run(JSON.stringify(payload), nextDue, kind, key)
       return
     }
     this.seq = Number(this.kvGet('effect-seq') ?? '0') + 1
     this.kvSet('effect-seq', String(this.seq))
-    this.db.prepare('INSERT INTO effect (kind, key, payload, seq, due) VALUES (?, ?, ?, ?, ?)')
+    this.db.prepare('INSERT INTO effect (kind, key, payload, seq, generation, due) VALUES (?, ?, ?, ?, 0, ?)')
       .run(kind, key, JSON.stringify(payload), this.seq, due)
   }
 
-  effectDone(kind: string, key: string): void {
-    this.db.prepare('DELETE FROM effect WHERE kind = ? AND key = ?').run(kind, key)
+  effectDone(kind: string, key: string, generation: number): void {
+    this.db.prepare('DELETE FROM effect WHERE kind = ? AND key = ? AND generation = ?').run(kind, key, generation)
   }
 
-  effectFailed(kind: string, key: string, error: string, due: string): void {
-    this.db.prepare('UPDATE effect SET attempts = attempts + 1, error = ?, due = ? WHERE kind = ? AND key = ?')
-      .run(error.slice(0, 500), due, kind, key)
+  effectFailed(kind: string, key: string, error: string, due: string, generation: number): void {
+    this.db.prepare('UPDATE effect SET attempts = attempts + 1, error = ?, due = ? WHERE kind = ? AND key = ? AND generation = ?')
+      .run(error.slice(0, 500), due, kind, key, generation)
   }
 
-  effectDefer(kind: string, key: string, due: string): void {
-    this.db.prepare('UPDATE effect SET due = ? WHERE kind = ? AND key = ?').run(due, kind, key)
+  effectDefer(kind: string, key: string, due: string, generation: number): void {
+    this.db.prepare('UPDATE effect SET due = ? WHERE kind = ? AND key = ? AND generation = ?').run(due, kind, key, generation)
   }
 
   effectPending(): number { return this.one<{ n: number }>('SELECT COUNT(*) AS n FROM effect')?.n ?? 0 }
-
-  /** The waiting rows of one kind, in queue order, which is how relays and notices keep theirs. */
-  effectQueue(kind: string): EffectRow[] {
-    return this.all<EffectRow>('SELECT kind, key, payload, seq, due, attempts, error FROM effect WHERE kind = ? ORDER BY seq', kind)
-  }
-
-  effectFailures(kind: string): { key: string; attempts: number; error?: string }[] {
-    return this.all<{ key: string; attempts: number; error?: string }>(
-      'SELECT key, attempts, error FROM effect WHERE kind = ? AND attempts > 0 ORDER BY seq', kind)
-  }
 
   // -------------------------------------------------------------- outbox
 
@@ -253,11 +270,6 @@ export class Store implements Repositories {
   receipt(id: string): Receipt | undefined {
     const found = this.one<OutboxRow>(`SELECT ${OUTBOX_COLUMNS} FROM outbox WHERE id = ?`, id)
     return found ? Store.receiptOf(found) : undefined
-  }
-
-  receiptsWaiting(limit = 20): Receipt[] {
-    return this.all<OutboxRow>(`SELECT ${OUTBOX_COLUMNS} FROM outbox WHERE status = ? AND (due IS NULL OR due <= ?)
-      ORDER BY rowid LIMIT ?`, 'pending', new Date().toISOString(), limit).map(row => Store.receiptOf(row))
   }
 
   /**
@@ -365,19 +377,32 @@ export class Store implements Repositories {
       FROM forum_message WHERE source = ? AND room = ? AND topic IS NOT NULL GROUP BY topic ORDER BY lastAt DESC`, source, room)
   }
 
+  /** Triggers whose id or text matches a search term, newest first. */
+  searchTriggers(query: string, limit = 8): Trigger[] {
+    const pattern = `%${query.replace(/[\\%_]/g, match => `\\${match}`)}%`
+    return Store.parseAll<Trigger>(this.all<{ json: string }>(
+      "SELECT json FROM trigger WHERE id LIKE ? ESCAPE '\\' OR json_extract(json, '$.text') LIKE ? ESCAPE '\\' ORDER BY at DESC LIMIT ?",
+      pattern, pattern, limit))
+  }
+
   /** The Triggers of a Thread, newest first, continuing from a `<at>|<id>` cursor. */
   triggerThread(threadKey: string, limit = 50, cursor?: string): Trigger[] {
     const [at, id] = cursor?.split('|') ?? []
-    return this.triggers.list()
-      .filter(trigger => trigger.threads.some(ref => `${ref.source}:${ref.id}` === threadKey))
-      .filter(trigger => !cursor || `${trigger.at}|${trigger.id}` < `${at}|${id}`)
-      .slice(0, limit)
+    const rows = cursor
+      ? this.all<{ json: string }>(`SELECT t.json FROM trigger_thread x JOIN trigger t ON t.id = x.id
+          WHERE x.thread = ? AND (x.at < ? OR (x.at = ? AND x.id < ?)) ORDER BY x.at DESC, x.id DESC LIMIT ?`,
+        threadKey, at ?? '', at ?? '', id ?? '', limit)
+      : this.all<{ json: string }>(`SELECT t.json FROM trigger_thread x JOIN trigger t ON t.id = x.id
+          WHERE x.thread = ? ORDER BY x.at DESC, x.id DESC LIMIT ?`, threadKey, limit)
+    return Store.parseAll<Trigger>(rows)
   }
 
   triggersSince(since: string): { trigger: Trigger; disposition?: TriggerDisposition }[] {
-    return this.all<{ id: string; json: string }>('SELECT id, json FROM trigger WHERE at >= ? ORDER BY at DESC', since)
+    return this.all<{ id: string; json: string; disposition: string | null }>(
+      `SELECT t.id, t.json, d.json AS disposition FROM trigger t LEFT JOIN disposition d ON d.trigger_id = t.id
+       WHERE t.at >= ? ORDER BY t.at DESC`, since)
       .map(row => {
-        const disposition = this.triggers.disposition(row.id)
+        const disposition = row.disposition ? Store.parse<TriggerDisposition>(row.disposition) : undefined
         return { trigger: Store.parse<Trigger>(row.json), ...disposition ? { disposition } : {} }
       })
   }
