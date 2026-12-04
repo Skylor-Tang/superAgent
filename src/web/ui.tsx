@@ -40,8 +40,8 @@ export function Icon({ name, size = 16, className }: { name: keyof typeof PATHS 
 
 /* ---------------------------------------------------------------- 容器 */
 
-export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
-  return <section className={`card ${className}`}>{children}</section>
+export function Card({ children, className = '', id }: { children: ReactNode; className?: string; id?: string }) {
+  return <section id={id} className={`card ${className}`}>{children}</section>
 }
 
 export function CardHead({ title, hint, right }: { title: ReactNode; hint?: ReactNode; right?: ReactNode }) {
@@ -277,12 +277,13 @@ export const fullTime = (iso: string | undefined): string => {
 
 /* ---------------------------------------------------------------- 控件 */
 
-export function Btn({ children, onClick, variant, size, disabled, title, type = 'button' }: {
+export function Btn({ children, onClick, variant, size, disabled, title, type = 'button', className, ariaLabel }: {
   children: ReactNode; onClick?: () => void; variant?: 'primary' | 'danger' | 'ghost'; size?: 'sm'; disabled?: boolean
-  title?: string; type?: 'button' | 'submit'
+  title?: string; type?: 'button' | 'submit'; className?: string; ariaLabel?: string
 }) {
   return (
-    <button type={type} className={`btn ${variant ?? ''} ${size ?? ''}`} onClick={onClick} disabled={disabled} title={title}>
+    <button type={type} className={`btn ${variant ?? ''} ${size ?? ''} ${className ?? ''}`} onClick={onClick} disabled={disabled}
+      title={title} aria-label={ariaLabel}>
       {children}
     </button>
   )
@@ -422,12 +423,12 @@ export function Drawer({ open, title, sub, onClose, actions, children }: {
       <div className="scrim" aria-hidden="true" />
       <aside className="drawer" role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : t('common.details')} tabIndex={-1} ref={ref}>
         <header className="drawer-head">
-          <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="drawer-title">
             <h2>{title}</h2>
             {sub ? <div className="sub">{sub}</div> : null}
           </div>
+          <Btn className="drawer-close" variant="ghost" size="sm" onClick={onClose} title={t('common.close')} ariaLabel={t('common.close')}><Icon name="close" size={14} /></Btn>
           {actions ? <div className="drawer-actions">{actions}</div> : null}
-          <Btn variant="ghost" size="sm" onClick={onClose} title={t('common.close')} aria-label={t('common.close')}><Icon name="close" size={14} /></Btn>
         </header>
         <div className="drawer-body">{children}</div>
       </aside>

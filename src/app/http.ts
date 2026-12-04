@@ -25,6 +25,7 @@ type ApiResult = ReturnType<Views[keyof Views]>
   | { paused: boolean } | { queued: boolean } | { dropped: boolean } | { asked: boolean } | { retried: boolean }
   | { revision: number; policyVersion: string } | { triggerId: string } | { ok: true }
   | { received: 'stored' | 'duplicate' | 'filtered' | 'ignored' }
+  | { ok: boolean; model: string; from: 'panel' | 'env'; latencyMs?: number; error?: string }
   | { closed: boolean; outcome: 'merged' | 'closed' }
   | Decision | Ticket | Reply | { text: string } | void
 
@@ -172,6 +173,11 @@ export function createApi(runtime: Runtime) {
         const ticket = engine.retryTicket(decodeURIComponent(match[1]!))
         runtime.passes.wake()
         return ticket
+      }],
+      [/^\/api\/llm\/test$/, match => {
+        const role = str(body.role, 'role', 20)
+        if (role !== 'judge' && role !== 'worker') throw new HttpError(400, 'role must be judge or worker')
+        return runtime.testLlm(role)
       }],
       [/^\/api\/tickets\/([^/]+)\/status$/, match => ({ asked: engine.requestStatus(decodeURIComponent(match[1]!)) })],
       [/^\/api\/tickets\/([^/]+)\/note$/, match => engine.note(decodeURIComponent(match[1]!), str(body.text, 'text', 2000))],

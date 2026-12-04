@@ -33,6 +33,7 @@ export const USER_ERRORS = {
   unknownDecision: ['missing', 'Unknown decision'],
   notUnavailable: ['refused', 'Only an unavailable decision can be dismissed'],
   noChannel: ['refused', 'This message has no channel to answer on'],
+  noModel: ['refused', 'No model endpoint is configured for this role'],
 } as const
 
 export type UserErrorCode = keyof typeof USER_ERRORS

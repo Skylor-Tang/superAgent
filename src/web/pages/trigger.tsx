@@ -58,7 +58,11 @@ export function TriggerPage({ param, go, notify }: PageProps) {
           {threads.error ? <LoadError message={threads.error} onRetry={threads.reload} /> : !threads.data?.items.length ? <Empty title={t('tg.empty.threads')} hint={t('tg.empty.threads.hint')} /> : null}
           <div className="list">
             {threads.data?.items.map(thread => (
-              <button key={thread.key} className={`list-row ${selected === thread.key ? 'selected' : ''}`} onClick={() => { setSelected(thread.key); window.location.hash = `#/trigger/${encodeURIComponent(thread.key)}` }}>
+              <button key={thread.key} className={`list-row ${selected === thread.key ? 'selected' : ''}`} onClick={() => {
+                setSelected(thread.key)
+                window.location.hash = `#/trigger/${encodeURIComponent(thread.key)}`
+                if (window.matchMedia('(max-width: 860px)').matches) window.setTimeout(() => document.getElementById('thread-detail')?.scrollIntoView({ block: 'start' }), 0)
+              }}>
                 <span style={{ paddingTop: 5 }}>
                   <Dot tone={thread.evaluating ? 'observe' : thread.subscriptions ? 'working' : 'idle'} />
                 </span>
@@ -81,7 +85,7 @@ export function TriggerPage({ param, go, notify }: PageProps) {
         </div>
       </Card>
 
-      <Card>
+      <Card id="thread-detail">
         {detail.error ? <LoadError message={detail.error} onRetry={detail.reload} /> : !detail.data ? (
           <div className="loading">{t('tg.selectThread')}</div>
         ) : (

@@ -50,6 +50,7 @@ export const api = {
   pause: (paused: boolean) => request<{ paused: boolean }>('/api/pause', { method: 'POST', body: JSON.stringify({ paused }) }),
   retryReceipt: (id: string) => request<{ retried: boolean }>(`/api/receipts/${encodeURIComponent(id)}/retry`, { method: 'POST', body: '{}' }),
   search: (query: string) => request<SearchResult>(`/api/search?q=${encodeURIComponent(query)}`),
+  testLlm: (role: 'judge' | 'worker') => request<{ ok: boolean; model: string; from: 'panel' | 'env'; latencyMs?: number; error?: string }>('/api/llm/test', { method: 'POST', body: JSON.stringify({ role }) }),
 }
 
 export interface Query<T> { data?: T; error?: string; loading: boolean; reload: () => void }

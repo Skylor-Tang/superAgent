@@ -33,12 +33,17 @@ export function SettingsPage({ notify, state, param, go }: PageProps) {
   const [group, setGroup] = useState<Group>(() => groupOf(param) ?? 'policy')
   useEffect(() => {
     const next = groupOf(param)
-    if (next) setGroup(next)
+    if (next) { setGroup(next); reveal() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [param])
+  const reveal = (): void => {
+    if (!window.matchMedia('(max-width: 860px)').matches) return
+    window.setTimeout(() => document.getElementById('settings-panel')?.scrollIntoView({ block: 'start' }), 0)
+  }
   const choose = (value: Group): void => {
     setGroup(value)
     window.location.hash = `#/settings/${value}`
+    reveal()
   }
   const view = useQuery(() => api.settings(), [], 0)
   const data = view.data
@@ -68,7 +73,7 @@ export function SettingsPage({ notify, state, param, go }: PageProps) {
           </div>
         </Card>
 
-        <div>
+        <div id="settings-panel">
           {!data ? <Card>{view.error ? <LoadError message={view.error} onRetry={view.reload} /> : <div className="loading">{t('st.loading')}</div>}</Card> : null}
           {data ? (
             <>
@@ -237,7 +242,7 @@ function PolicyForm({ data, notify, reload }: { data: SettingsView; notify: (tex
                     <tr key={row}>
                       <td className="mono">{row}</td>
                       {(['listedUnaddressed', 'unlistedAddressed', 'unlistedUnaddressed'] as const).map(cell => (
-                        <td key={cell}>
+                        <td key={cell} data-label={t(`st.table.${cell}` as const)}>
                           <select
                             value={part.admission?.[row]?.[cell] ?? (cell === 'listedUnaddressed' ? 'inferred' : 'ignore')}
                             onChange={event => setPart({
@@ -575,6 +580,7 @@ function LlmForm({ data, notify, reload }: { data: SettingsView; notify: (text: 
   const stored = { judge: draftOf(data.settings.llm.judge), worker: draftOf(data.settings.llm.worker) }
   const [value, setValue] = useState(stored)
   const [syncRevision, setSyncRevision] = useState<number>()
+  const [testing, setTesting] = useState<'judge' | 'worker' | undefined>()
   const { save, busy } = useSaver('llm', data.revision, notify, reload, () => setSyncRevision(data.revision + 1))
   const dirty = JSON.stringify(value) !== JSON.stringify(stored)
   useEffect(() => {
@@ -587,6 +593,18 @@ function LlmForm({ data, notify, reload }: { data: SettingsView; notify: (text: 
     setValue(current => name === 'judge'
       ? { ...current, judge: { ...current.judge, ...part } }
       : { ...current, worker: { ...current.worker, ...part } })
+  }
+
+  const test = async (name: 'judge' | 'worker'): Promise<void> => {
+    setTesting(name)
+    try {
+      const result = await api.testLlm(name)
+      notify(result.ok
+        ? t('llm.test.ok', { model: result.model, ms: result.latencyMs ?? 0 })
+        : t('llm.test.fail', { error: result.error ?? 'unknown' }), !result.ok)
+    } catch (error) {
+      notify(t('llm.test.fail', { error: error instanceof Error ? error.message : 'unknown' }), true)
+    } finally { setTesting(undefined) }
   }
 
   const fields = (name: 'judge' | 'worker', label: MessageKey, hint: MessageKey, view: LlmEndpointView) => (
@@ -615,6 +633,12 @@ function LlmForm({ data, notify, reload }: { data: SettingsView; notify: (text: 
             onClick={() => patch(name, { apiKey: null })}>{t('llm.key.clear')}</Btn>
           <span className="hint">{t('llm.needsModel')}</span>
         </div>
+      </div>
+      <div className="row wrap" style={{ gap: 8 }}>
+        <Btn size="sm" variant="ghost" disabled={testing !== undefined} onClick={() => void test(name)}>
+          {testing === name ? t('llm.test.busy') : t('llm.test')}
+        </Btn>
+        <span className="hint">{t('llm.test.hint')}</span>
       </div>
     </div>
   )

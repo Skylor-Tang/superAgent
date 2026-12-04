@@ -5,7 +5,7 @@
 原仓库 [deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype) 是 DeepSeek Harness 的插件，
 依赖一个闭源宿主。这里把它的**领域规则**完整复现成一个可以真正跑起来、点得动、读得懂的单进程系统：
 一个运行时依赖（官方 `openai` SDK，只用于研判与 worker 的模型调用）、Node 原生 `node:sqlite` 与原生 HTTP、
-98 个测试、一个六页的控制台。
+99 个测试、一个六页的控制台。
 
 ![总览](docs/shots/overview.png)
 
@@ -30,6 +30,11 @@ npm start
 ```
 
 状态目录默认 `./.superagent`（`SUPERAGENT_STATE_DIR` 可改），里面一个 SQLite 文件与每个工单一个工作目录。
+
+### 备份与恢复
+
+**设置 → 历史 → 状态备份** 下载的是一致性 SQLite 快照（包含 WAL 中已提交的数据，也包含密钥与工单内容，请妥善保管）。
+恢复时先停止进程，用备份替换状态目录里的 `superagent.sqlite`，并删除同目录的 `superagent.sqlite-wal` / `superagent.sqlite-shm`，再启动。
 
 ### 不开面板也能干活：`sa`
 
@@ -92,7 +97,7 @@ src/app/           适配层：Store / Effects / Outbox / Registry / Sources / A
   executor.ts      worker：目录、准备命令、报告、review 线程
   sources/         forum（内建对话）+ hook（Webhook）+ github（Issue/PR/评论/CI），都是真正的 Source
 src/web/           React 控制台（六个页面、一套设计变量）
-tests/             98 个测试：领域规则 + 端到端闭环
+tests/             99 个测试：领域规则 + 端到端闭环
 docs/              核心思想解读、复现对照、截图
 DESIGN.md          面板的设计变量与规则
 ```
@@ -109,6 +114,8 @@ DESIGN.md          面板的设计变量与规则
 
 优先级就一条：**面板里同时有密钥和模型时用面板，否则用环境变量，两者都没有就用内置启发式**。
 页面底部会直接写「当前研判：llm · deepseek-chat · 看板配置」，看得出是不是生效了。
+
+每个端点旁有**测试连接**：它用已保存的地址、模型与密钥发一次极小的请求，返回模型名与往返毫秒数；失败时直接显示提供方错误。修改后先保存再测试，测试不会替你做一次研判。
 
 密钥不会出现在两个地方，这是有测试保障的：面板的 `GET /api/settings` 只返回 `hasKey` 与末四位，
 **设置历史表里存的也是脱敏后的 JSON**。所以密钥只存在状态目录的 SQLite 里（明文，按本地单用户设计取舍）。
@@ -192,7 +199,7 @@ GitHub 实例默认关闭，因为写回需要凭据。开启它的四步，全�
 ## 验证
 
 ```bash
-npm test        # 98 个测试
+npm test        # 99 个测试
 npx tsc --noEmit
 npm run web:build
 ```

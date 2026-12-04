@@ -8,6 +8,7 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { Engine } from '../core/engine.ts'
+import { UserError } from '../core/errors.ts'
 import type { DomainEvent } from '../core/ports.ts'
 import type { Ticket } from '../core/model.ts'
 import { DEFAULTS, settingsPolicy } from './policy.ts'
@@ -22,6 +23,7 @@ import { MasterAssessor, heuristicJudge, llmConfigFromEnv, llmJudge, type Judge 
 import { Router } from './router.ts'
 import { loadPrompts, recordPromptLoad, type PromptState } from './prompts.ts'
 import { resolveEndpoint } from './llm.ts'
+import { probeEndpoint } from './probe.ts'
 import { Passes } from './passes.ts'
 import { forumSource, forumThreadId } from './sources/forum.ts'
 import { githubSource } from './sources/github.ts'
@@ -280,6 +282,20 @@ export class Runtime {
   /** Which endpoint the judge would use, and whether the panel or the environment supplied it. */
   private judgeEndpoint(): ReturnType<typeof resolveEndpoint> {
     return resolveEndpoint(this.settings.current().llm.judge, llmConfigFromEnv())
+  }
+
+  /** One end-to-end check of a saved endpoint; a probe failure is reported, not turned into a judgement failure. */
+  async testLlm(role: 'judge' | 'worker'): Promise<{
+    ok: boolean; model: string; from: 'panel' | 'env'; latencyMs?: number; error?: string
+  }> {
+    const resolved = resolveEndpoint(this.settings.current().llm[role], llmConfigFromEnv())
+    if (!resolved) throw new UserError('noModel')
+    try {
+      const result = await probeEndpoint(resolved.config)
+      return { ok: true, model: resolved.config.model, from: resolved.from, latencyMs: result.latencyMs }
+    } catch (error) {
+      return { ok: false, model: resolved.config.model, from: resolved.from, error: error instanceof Error ? error.message : 'Provider failed' }
+    }
   }
 
   judgeLabel(): { name: string; detail: string } {

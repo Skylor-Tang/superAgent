@@ -16,6 +16,7 @@ import { Runtime } from '../src/app/runtime.ts'
 import { createViews } from '../src/app/views.ts'
 import { validateBlock } from '../src/app/policy.ts'
 import { resolveEndpoint, workerEnv, type LlmEndpoint } from '../src/app/llm.ts'
+import { probeEndpoint } from '../src/app/probe.ts'
 
 const KEY = 'sk-panel-secret-abcdefgh'
 
@@ -52,8 +53,8 @@ const stubProvider = async (): Promise<{ base: string; calls: number; close(): P
     request.on('end', () => {
       state.calls++
       const sent = JSON.parse(raw || '{}') as { messages?: { role: string; content: string }[] }
-      const payload = JSON.parse(sent.messages?.find(message => message.role === 'user')?.content ?? '{}') as
-        { enabled_rules?: { rule_id: string }[] }
+      let payload: { enabled_rules?: { rule_id: string }[] } = {}
+      try { payload = JSON.parse(sent.messages?.find(message => message.role === 'user')?.content ?? '{}') } catch { /* probe */ }
       const assessment = {
         decision: 'ignore',
         rule_assessments: (payload.enabled_rules ?? []).map(rule => ({ rule_id: rule.rule_id, matched: false, reason: '看板接口作答' })),
@@ -170,6 +171,17 @@ test('the judge the panel configured is the judge that runs', async () => {
       assert.ok(runtime.store.decisions.list().some(decision => decision.kind === 'ignore'),
         'the answer came back through the panel endpoint')
     })
+  } finally {
+    await provider.close()
+  }
+})
+
+test('a saved endpoint can be probed without touching the judge', async () => {
+  const provider = await stubProvider()
+  try {
+    const result = await probeEndpoint({ baseUrl: provider.base, apiKey: KEY, model: 'stub-model' })
+    assert.equal(typeof result.latencyMs, 'number')
+    assert.equal(provider.calls, 1)
   } finally {
     await provider.close()
   }

@@ -507,7 +507,8 @@ input, textarea, select { min-width: 0; }
   padding: 16px 18px 13px; border-bottom: 1px solid var(--line);
   background: var(--surface);
 }
-.drawer-head h2 { margin: 0; font-size: 15px; letter-spacing: -0.01em; }
+.drawer-title { flex: 1 1 auto; min-width: 0; }
+.drawer-head h2 { margin: 0; font-size: 15px; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .drawer-head .sub { font-size: 11.5px; color: var(--fg-muted); margin-top: 2px; }
 .drawer-body { flex: 1; overflow: auto; padding: 16px 18px 28px; display: grid; gap: 14px; align-content: start; }
 .drawer-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
@@ -727,6 +728,7 @@ input, textarea, select { min-width: 0; }
   .card-head h2 { max-width: 100%; }
   .card-head .hint { display: none; }
   .card-head-right { overflow-x: auto; }
+  .segmented { flex-wrap: wrap; max-width: 100%; min-width: 0; }
   .card-head-right .segmented { flex-wrap: wrap; max-width: 100%; border: 0; background: transparent; padding: 0; gap: 5px; }
   .card-head-right .segmented button { height: 26px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); padding: 0 9px; }
   .card-head-right .segmented button[aria-pressed="true"] { background: var(--teal-soft); border-color: color-mix(in srgb, var(--teal) 26%, var(--line)); box-shadow: none; }
@@ -734,6 +736,20 @@ input, textarea, select { min-width: 0; }
   .needs-row > .grow { flex: 1 0 100%; order: 3; padding-left: 16px; }
   .needs-row > .faint.nowrap { order: 2; margin-left: auto; }
   .needs-row > svg { display: none; }
+  .drawer-head { position: relative; flex-wrap: wrap; align-items: flex-start; padding-right: 48px; }
+  .drawer-title { flex: 1 1 100%; }
+  .drawer-head .drawer-close { position: absolute; top: 12px; right: 12px; }
+  .drawer-actions { flex: 1 1 100%; }
+  .savebar { flex-wrap: wrap; }
+  .savebar .grow { flex: 1 0 100%; }
+  .admission thead { display: none; }
+  .admission, .admission tbody, .admission tr, .admission td { display: block; width: auto; }
+  .admission tr { padding: 9px 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent); }
+  .admission tr:last-child { border-bottom: 0; }
+  .admission td { border: 0; padding: 2px 0; overflow: visible; text-overflow: clip; }
+  .admission td:first-child { font-weight: 600; font-size: 12.5px; padding-top: 4px; }
+  .admission td[data-label]::before { content: attr(data-label); display: block; margin-top: 3px; color: var(--fg-faint); font-size: 10px; letter-spacing: .04em; text-transform: uppercase; }
+  .admission select { height: 28px; }
 }
 
 .skip-link {
