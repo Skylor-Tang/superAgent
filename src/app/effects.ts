@@ -26,6 +26,8 @@ export interface EffectOptions {
   maxMs: number
   /** A kind whose rows must run in queue order, one at a time (relays, notices, replies). */
   ordered?: boolean
+  /** A control-plane kind (routing a stop) still runs while processing is paused. */
+  runWhilePaused?: true
   /** Runs at most one row per pass for this kind, so a shared resource is not hammered. */
   handler: (payload: unknown, row: { kind: string; key: string }) => Promise<void>
 }
@@ -78,11 +80,13 @@ export class Effects {
 
   /** One pass. Public so a test or a command can force work without waiting for the timer. */
   async drain(): Promise<void> {
-    if (this.draining || this.paused()) return
-    const rows = this.store.effectDue(40)
+    if (this.draining) return
+    const paused = this.paused()
+    const rows = this.store.effectDue(100)
     for (const row of rows) {
       const options = this.kinds.get(row.kind)
       if (!options) continue
+      if (paused && !options.runWhilePaused) continue
       const active = this.active.get(row.kind) ?? 0
       if (options.ordered ? active > 0 : active >= options.concurrency) continue
       // A later row of a kind that failed earlier in this pass would run out of order.

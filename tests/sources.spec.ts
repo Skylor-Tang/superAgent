@@ -64,6 +64,23 @@ test('a database seeded before a kind existed gets its block on the next start',
   })
 })
 
+test('a hook post with an idempotency id is stored once', async () => {
+  await withDir(async dir => {
+    await open(dir, async runtime => {
+      const revision = runtime.settings.revision()
+      runtime.settings.save('source:hook', {
+        enabled: true,
+        config: { kind: 'hook', sink: '', observeAll: true, threads: [{ id: 'inbox', name: 'Inbox' }] },
+      }, revision, 'tool')
+      const input = { scope: 'inbox', actor: 'mei', actorName: 'Mei', text: 'hello', human: true, id: 'event-1' }
+      const first = await runtime.registry.post('hook', input)
+      const second = await runtime.registry.post('hook', input)
+      assert.equal(first.triggerId, second.triggerId, 'the retry names the same Trigger')
+      assert.equal(runtime.store.triggers.list().filter(trigger => trigger.source === 'hook').length, 1, 'and the Trigger was stored once')
+    })
+  })
+})
+
 test('a block that already exists is never overwritten by a start', async () => {
   await withDir(async dir => {
     await open(dir, runtime => {

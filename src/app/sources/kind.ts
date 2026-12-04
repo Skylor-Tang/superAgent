@@ -59,6 +59,8 @@ export interface SourceKind {
    */
   post?(ctx: SourceContext, config: Record<string, unknown>, input: {
     scope: string; topic?: string; label?: string; actor: string; actorName?: string; text: string; human: boolean
+    /** An idempotency key from the caller: a retry with the same id is the same event. */
+    id?: string
     addressed?: 'mention' | 'direct'
   }): Promise<{ triggerId: string }>
   /**

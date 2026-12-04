@@ -173,7 +173,7 @@ export class Store implements Repositories {
       this.db.prepare('INSERT OR REPLACE INTO decision (id, thread_key, at, json) VALUES (?, ?, ?, ?)')
         .run(decision.id, decision.threadKey, decision.at, JSON.stringify(decision))
     },
-    byThread: (key: string): Decision[] => Store.parseAll<Decision>(this.all<{ json: string }>('SELECT json FROM decision WHERE thread_key = ? ORDER BY at, id', key)),
+    byThread: (key: string, limit = 1000): Decision[] => Store.parseAll<Decision>(this.all<{ json: string }>('SELECT json FROM decision WHERE thread_key = ? ORDER BY at, id LIMIT ?', key, limit)),
     list: (limit = 200): Decision[] => Store.parseAll<Decision>(this.all<{ json: string }>('SELECT json FROM decision ORDER BY at DESC, id LIMIT ?', limit)),
     byKind: (kind: string | undefined, limit = 500): Decision[] => kind
       ? Store.parseAll<Decision>(this.all<{ json: string }>(
@@ -366,15 +366,15 @@ export class Store implements Repositories {
       })).reverse()
   }
 
-  forumRooms(source: string): { room: string; messages: number; lastAt?: string }[] {
+  forumRooms(source: string, limit = 100): { room: string; messages: number; lastAt?: string }[] {
     return this.all<{ room: string; messages: number; lastAt?: string }>(
-      'SELECT room, COUNT(*) AS messages, MAX(at) AS lastAt FROM forum_message WHERE source = ? GROUP BY room ORDER BY room', source)
+      'SELECT room, COUNT(*) AS messages, MAX(at) AS lastAt FROM forum_message WHERE source = ? GROUP BY room ORDER BY room LIMIT ?', source, limit)
   }
 
   /** The topics of a room, with how many messages each holds. */
-  forumTopics(source: string, room: string): { topic: string; messages: number; lastAt?: string }[] {
+  forumTopics(source: string, room: string, limit = 100): { topic: string; messages: number; lastAt?: string }[] {
     return this.all<{ topic: string; messages: number; lastAt?: string }>(`SELECT topic, COUNT(*) AS messages, MAX(at) AS lastAt
-      FROM forum_message WHERE source = ? AND room = ? AND topic IS NOT NULL GROUP BY topic ORDER BY lastAt DESC`, source, room)
+      FROM forum_message WHERE source = ? AND room = ? AND topic IS NOT NULL GROUP BY topic ORDER BY lastAt DESC LIMIT ?`, source, room, limit)
   }
 
   /** Triggers whose id or text matches a search term, newest first. */

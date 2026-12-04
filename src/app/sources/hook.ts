@@ -58,7 +58,10 @@ export const hookSource: SourceKind = {
     const found = asConfig(config).threads.find(thread => thread.id === input.scope)
     if (!found) throw new Error(`Unknown thread ${input.scope}`)
     const at = ctx.now()
-    const id = `${ctx.id}-${input.scope}-${Date.parse(at)}-${Math.random().toString(36).slice(2, 8)}`
+    // A caller may name the event so a retry is a duplicate; without one, the timestamp and a random suffix keep two
+    // identical messages sent at different moments distinct.
+    const key = input.id?.trim() || `${Date.parse(at)}-${Math.random().toString(36).slice(2, 8)}`
+    const id = `${ctx.id}-${input.scope}-${key}`
     ctx.receive({
       id, source: ctx.id, threads: [{ source: ctx.id, id: found.id }],
       actor: { source: ctx.id, id: input.actor }, human: input.human,
@@ -69,12 +72,12 @@ export const hookSource: SourceKind = {
     })
     return { triggerId: id }
   },
-  async send(_ctx, config, message) {
+  async send(ctx, config, message) {
     const sink = asConfig(config).sink
     if (!sink) return 'waiting'
     try {
       const response = await sourceFetch(sink, {
-        method: 'POST', headers: { 'content-type': 'application/json' },
+        method: 'POST', headers: { 'content-type': 'application/json' }, signal: ctx.signal,
         body: JSON.stringify({ id: message.id, thread: message.channel.thread, text: message.text, kind: message.kind, ticket: message.ticketId }),
       })
       if (response.status === 404 || response.status === 410) return 'gone'

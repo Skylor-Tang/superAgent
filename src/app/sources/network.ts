@@ -7,6 +7,9 @@ export const sourceTimeoutMs = (): number => {
   return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_TIMEOUT_MS
 }
 
-/** `fetch` with a deadline, so an unreachable or silent Source becomes a retryable failure rather than a hung effect. */
-export const sourceFetch = (url: string, init: RequestInit = {}, timeoutMs = sourceTimeoutMs()): Promise<Response> =>
-  fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) })
+/** `fetch` with a deadline, combined with the host's shutdown signal when one is passed. */
+export const sourceFetch = (url: string, init: RequestInit = {}, timeoutMs = sourceTimeoutMs()): Promise<Response> => {
+  const deadline = AbortSignal.timeout(timeoutMs)
+  const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline
+  return fetch(url, { ...init, signal })
+}

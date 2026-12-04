@@ -39,6 +39,7 @@ export interface RuntimeOptions {
 }
 
 export interface RuntimeEvent { type: DomainEvent['type']; at: string; data: unknown }
+type RoutePayload = { triggerId: string }
 
 export class Runtime {
   readonly stateDir: string
@@ -62,6 +63,7 @@ export class Runtime {
   /** The last events the Engine emitted, for the panel's activity strip. Bounded, and lost on restart by design. */
   readonly events: RuntimeEvent[] = []
   private started = false
+  private stopping?: Promise<void>
 
   constructor(options: RuntimeOptions) {
     this.stateDir = options.stateDir
@@ -105,7 +107,16 @@ export class Runtime {
       health: this.health,
     })
     this.router = new Router(this.engine, this.store)
-    this.passes = new Passes(this.engine, this.router, this.health)
+    // Routing is durable work: a stop received before a crash still reaches the Router after the restart, and a stop is
+    // a control-plane action, so it remains available while processing is paused.
+    this.effects.register('route', {
+      concurrency: 1, ordered: true, runWhilePaused: true, backoffMs: 2_000, maxMs: 60_000,
+      handler: async payload => {
+        const route = payload as RoutePayload
+        this.router.consider(route.triggerId)
+      },
+    })
+    this.passes = new Passes(this.engine, this.health)
 
     this.registry.attach(this.engine)
     this.settings.attach(this.engine)
@@ -158,8 +169,11 @@ export class Runtime {
   private onEvent(event: DomainEvent): void {
     this.events.push({ type: event.type, at: event.at, data: event.data })
     if (this.events.length > 200) this.events.shift()
-    // Routing happens after the commit, on the next pass: the main Session reads a world that already agreed with itself.
-    if (event.type === 'trigger.received') this.passes.received(event.data.triggerId)
+    // The effect row is written in the same transaction as the Trigger; a rollback removes it, and a commit makes routing
+    // survive a restart.
+    if (event.type === 'trigger.received') {
+      this.effects.enqueue('route', event.data.triggerId, { triggerId: event.data.triggerId } satisfies RoutePayload)
+    }
   }
 
   /** The first start gets one forum with two rooms and one allowed sender, so the panel can be used immediately. */
@@ -223,6 +237,9 @@ export class Runtime {
   async start(): Promise<void> {
     if (this.started) return
     this.started = true
+    // An Eval and its deadline survived the crash, but its candidate map did not: rebuild it before pending assessment
+    // effects drain, so the Eval does not have to wait for its deadline and a retry.
+    this.assessor.restore(this.store.threads.active())
     this.effects.start()
     this.passes.start()
     // Resume Assignments that were running when the process stopped, oldest Ticket first, as the original does.
@@ -233,11 +250,17 @@ export class Runtime {
     await this.passes.run()
   }
 
-  async stop(): Promise<void> {
-    this.executor.stopAll('superagent stopped')
-    this.passes.stop()
-    await this.effects.stop()
-    this.store.close()
+  /** Stop once: repeated shutdown signals share the same drain instead of closing the Store twice. */
+  stop(): Promise<void> {
+    this.stopping ??= (async () => {
+      this.assessor.stop()
+      this.registry.stop()
+      this.executor.stopAll('superagent stopped')
+      this.passes.stop()
+      await this.effects.stop()
+      this.store.close()
+    })()
+    return this.stopping
   }
 
   /** Which judge answers, said plainly so the panel does not imply a model is thinking when it is not. */

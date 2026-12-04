@@ -21,9 +21,9 @@ const REPO = 'acme/web'
 interface Captured { method: string; path: string; authorization: string; body: string }
 
 /** A stand-in for the GitHub API: it records every call, lists comments, and accepts a posted comment. */
-const stubApi = async (status = 201): Promise<{ base: string; calls: Captured[]; close(): Promise<void> }> => {
+const stubApi = async (status = 201, initial: { id: number; body: string }[] = []): Promise<{ base: string; calls: Captured[]; close(): Promise<void> }> => {
   const calls: Captured[] = []
-  const comments: { id: number; body: string }[] = []
+  const comments: { id: number; body: string }[] = [...initial]
   const server = createServer((request: IncomingMessage, response) => {
     let body = ''
     request.on('data', chunk => { body += String(chunk) })
@@ -33,7 +33,13 @@ const stubApi = async (status = 201): Promise<{ base: string; calls: Captured[];
         authorization: String(request.headers.authorization ?? ''), body,
       })
       response.writeHead(request.method === 'GET' ? 200 : status, { 'content-type': 'application/json' })
-      if (request.method === 'GET') { response.end(JSON.stringify(comments)); return }
+      if (request.method === 'GET') {
+        const url = new URL(request.url ?? '/', 'http://stub')
+        const page = Math.max(1, Number(url.searchParams.get('page') ?? '1'))
+        const perPage = Math.max(1, Number(url.searchParams.get('per_page') ?? '100'))
+        response.end(JSON.stringify(comments.slice((page - 1) * perPage, page * perPage)))
+        return
+      }
       const posted = JSON.parse(body || '{}') as { body?: unknown }
       comments.push({ id: comments.length + 1, body: typeof posted.body === 'string' ? posted.body : '' })
       response.end('{}')
@@ -189,6 +195,27 @@ test('a retried comment is not posted twice', async () => {
       assert.equal(await runtime.registry.send(message), 'sent')
       assert.equal(await runtime.registry.send(message), 'sent', 'the second attempt finds its marker')
       assert.equal(api.calls.filter(call => call.method === 'POST').length, 1, 'only one comment was created')
+    })
+  } finally {
+    await api.close()
+  }
+})
+
+test('a retry finds its marker on a later comment page', async () => {
+  const api = await stubApi(201, [
+    ...Array.from({ length: 100 }, (_unused, index) => ({ id: index + 1, body: `earlier comment ${index}` })),
+    { id: 101, body: '<!-- dsh-superagent:reply-issue#7 -->' },
+  ])
+  try {
+    await withRuntime(api.base, async runtime => {
+      const message = {
+        id: 'reply-issue#7', kind: 'reply' as const, ticketId: 'ticket-1', text: '已修好，请复核。',
+        channel: { source: 'github', thread: 'issue#7', address: { repo: REPO } },
+      }
+      assert.equal(await runtime.registry.send(message), 'sent')
+      assert.equal(api.calls.filter(call => call.method === 'POST').length, 0, 'the marker on page two prevented a second post')
+      const pages = api.calls.filter(call => call.method === 'GET').map(call => new URL(call.path, 'http://stub').searchParams.get('page'))
+      assert.deepEqual(pages, ['1', '2'])
     })
   } finally {
     await api.close()

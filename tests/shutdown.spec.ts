@@ -37,6 +37,7 @@ test('stopping the runtime aborts a running worker', async () => {
 
     const started = Date.now()
     await runtime.stop()
+    await runtime.stop()
     stopped = true
     assert.ok(Date.now() - started < 2_000, 'stop does not wait for the five-second command')
   } finally {

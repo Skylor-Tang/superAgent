@@ -16,6 +16,7 @@ import OpenAI from 'openai'
 import type { ChatCompletion } from 'openai/resources/chat/completions'
 import { modelCallError } from './model.ts'
 import type { EngineForMainSession } from '../core/engine.ts'
+import type { Thread } from '../core/model.ts'
 import type { Effects } from './effects.ts'
 import type { HealthBoard } from './health.ts'
 import { reasonText } from '../core/reasons.ts'
@@ -28,7 +29,7 @@ export interface Judge {
    * Judge one candidate.
    * @param note what the previous answer got wrong, when this is the one repair question a refused answer earns.
    */
-  judge(candidate: Candidate, settings: Settings, note?: string): Promise<Assessment>
+  judge(candidate: Candidate, settings: Settings, note?: string, options?: { signal?: AbortSignal }): Promise<Assessment>
 }
 
 const CHANGE_VERB = /(修复|修改|改成|改为|调整|添加|增加|删除|去掉|移除|替换|重命名|补(?:上|齐)?|优化|实现|支持|解决|修一下|fix|add|remove|delete|rename|replace|change|update|implement|support|refactor|adjust|resolve|correct)/i
@@ -171,7 +172,7 @@ export function llmJudge(config: LlmConfig, options: { prompts?: () => PromptSet
   return {
     name: 'llm',
     model: config.model,
-    async judge(candidate, settings, note) {
+    async judge(candidate, settings, note, call) {
       const enabled = settings.policy.rules.filter(rule => rule.enabled)
       const ruleIds = enabled.map(rule => rule.id)
       const payload = {
@@ -201,7 +202,7 @@ export function llmJudge(config: LlmConfig, options: { prompts?: () => PromptSet
             { role: 'system', content: systemMessage(options.prompts?.() ?? DEFAULT_PROMPTS) },
             { role: 'user', content: JSON.stringify(request) },
           ],
-        })
+        }, call?.signal ? { signal: call.signal } : {})
       } catch (error) {
         throw modelCallError(error, '研判')
       }
@@ -236,6 +237,9 @@ const complaint = (answer: Assessment, settings: Settings): string => {
   ].filter(Boolean).join(' ')
 }
 
+/** The durable assessment payload: the Eval id, and the primary Trigger that can rebuild its candidate after a restart. */
+type AssessmentPayload = { evalId: string; triggerId?: string }
+
 /** `request` enqueues an `assessment` effect inside the Eval's transaction; the effect asks
  * the judge, converts the judgement, and records the Decision through the Engine's main-Session role.
  */
@@ -246,6 +250,7 @@ export class MasterAssessor implements Assessor {
   private readonly settings: () => Settings
   private readonly judge: () => Judge
   private readonly health: HealthBoard
+  private readonly abort = new AbortController()
 
   constructor(options: {
     effects: Effects
@@ -261,17 +266,39 @@ export class MasterAssessor implements Assessor {
     this.health = options.health
     this.effects.register('assessment', {
       concurrency: 4, backoffMs: 2_000, maxMs: 60_000,
-      handler: payload => this.assess((payload as { evalId: string }).evalId),
+      handler: payload => {
+        const assessment = payload as AssessmentPayload
+        return this.assess(assessment.evalId, assessment.triggerId)
+      },
     })
     this.health.claim('evals', 'the assessor', 'assessor')
   }
 
   request(candidate: Candidate): void {
     this.candidates.set(candidate.evalId, candidate)
-    this.effects.enqueue('assessment', candidate.evalId, { evalId: candidate.evalId })
+    const triggerId = candidate.thread.evaluating?.primary ?? candidate.triggers[0]?.id
+    this.effects.enqueue('assessment', candidate.evalId, { evalId: candidate.evalId, ...(triggerId ? { triggerId } : {}) })
   }
 
   release(evalId: string): void { this.candidates.delete(evalId) }
+
+  /** Abort a judge call that is in flight, so a host stop does not wait for its provider timeout. */
+  stop(): void { this.abort.abort(new Error('superagent stopped')) }
+
+  /**
+   * Rebuild the in-memory candidates of Evals that were already running when the process stopped, and enqueue each one
+   * again. The Eval, its triggers and its deadlines are durable; only this map was lost.
+   */
+  restore(threads: readonly Thread[]): void {
+    for (const thread of threads) {
+      const evaluation = thread.evaluating
+      if (!evaluation) continue
+      const triggerId = evaluation.primary ?? evaluation.triggerIds[0]
+      if (!triggerId) continue
+      const candidate = this.engine.candidate(triggerId)
+      if (candidate?.evalId === evaluation.id) this.request(candidate)
+    }
+  }
 
   /**
    * Judge one candidate and record the Decision.
@@ -281,20 +308,24 @@ export class MasterAssessor implements Assessor {
    * is wasted work. A provider failure is transient, so it is left to the Eval's own clock, which requeues twice and then
    * records `unavailable` — deciding here would take that chance away and no retry could decide this Eval again anyway.
    */
-  private async assess(evalId: string): Promise<void> {
-    const candidate = this.candidates.get(evalId)
-    if (!candidate) return
+  private async assess(evalId: string, triggerId?: string): Promise<void> {
+    const candidate = this.candidates.get(evalId) ?? (triggerId ? this.engine.candidate(triggerId) : undefined)
+    if (!candidate || candidate.evalId !== evalId) return
+    this.candidates.set(evalId, candidate)
     const settings = this.settings()
     const judge = this.judge()
+    if (this.abort.signal.aborted) throw new Error('superagent stopped')
     const primary = candidate.triggers.find(trigger => trigger.id === (candidate.thread.evaluating?.primary ?? '')) ?? candidate.triggers[0]
     if (!primary) return
     // The deadline counts from delivery, not from the queue, so a busy queue never expires a candidate.
     this.engine.candidateDelivered(evalId)
     try {
-      const outcome = await this.judgeOnce(judge, candidate, settings)
+      const outcome = await this.judgeOnce(judge, candidate, settings, this.abort.signal)
       this.engine.decide(primary.id, { ...outcome, evalId })
       this.health.ok('evals', `${judge.name} judged ${candidate.triggers.length} trigger(s)`)
     } catch (error) {
+      // A shutdown must leave the durable assessment row for the next start; returning would mark it done.
+      if (this.abort.signal.aborted) throw error
       const message = error instanceof Error ? error.message : String(error)
       // A refusal from the domain is final, not transient: the Eval this judgement belonged to is no longer the one to
       // decide — a replay replaced it, or it expired — so a retry can only produce the same refusal. The newer Eval owns
@@ -314,13 +345,13 @@ export class MasterAssessor implements Assessor {
    * attempt, and every attempt costs a judgement. What it got wrong is put in front of it, so the second answer is a
    * correction rather than a guess.
    */
-  private async judgeOnce(judge: Judge, candidate: Candidate, settings: Settings) {
-    const answer = await judge.judge(candidate, settings)
+  private async judgeOnce(judge: Judge, candidate: Candidate, settings: Settings, signal: AbortSignal) {
+    const answer = await judge.judge(candidate, settings, undefined, { signal })
     try {
       return assessmentOutcome(answer, settings, candidate.strength)
     } catch (error) {
       if (!(error instanceof AssessmentRefused)) throw error
-      const repaired = await judge.judge(candidate, settings, complaint(answer, settings))
+      const repaired = await judge.judge(candidate, settings, complaint(answer, settings), { signal })
       return assessmentOutcome(repaired, settings, candidate.strength)
     }
   }

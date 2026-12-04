@@ -50,6 +50,10 @@ export interface WorkerOptions {
   tools?: WorkerTools
   /** Model calls allowed before the worker gives up. A turn that never stops is a failure, not a long report. */
   maxSteps?: number
+  /** A shell command is killed after this long, so a hung command cannot hold the worker forever. */
+  shellTimeoutMs?: number
+  /** The task text is capped before it reaches the model, so one huge Issue cannot blow the task's token budget. */
+  maxInputChars?: number
   /** Called after each tool runs, so a caller can log progress. */
   onStep?: (step: { tool: string; result: string }) => void
 }
@@ -58,6 +62,9 @@ export interface WorkerResult { summary: string; steps: number }
 
 /** Tool output larger than this is cut before it reaches the model, which is not the place to store a repository. */
 const OUTPUT_CAP = 8_000
+/** A task's own text has a larger cap than one tool result, but it is still bounded. */
+const INPUT_CAP = 20_000
+const SHELL_TIMEOUT_MS = 60_000
 
 export const WORKER_TOOLS: ToolSpec[] = [
   {
@@ -109,7 +116,8 @@ const cut = (value: string): string =>
  * Tools rooted at `root`: every path is resolved first, and a path that escapes the root is refused rather than followed,
  * so a model that invents `../../etc/passwd` gets an error instead of a file.
  */
-export const rootedTools = (root: string): WorkerTools => {
+export const rootedTools = (root: string, shellTimeoutMs = SHELL_TIMEOUT_MS): WorkerTools => {
+  if (!Number.isFinite(shellTimeoutMs) || shellTimeoutMs < 1) throw new Error('shellTimeoutMs must be a positive number')
   const at = (path: string): string => {
     const full = resolve(root, path)
     const step = relative(resolve(root), full)
@@ -129,10 +137,22 @@ export const rootedTools = (root: string): WorkerTools => {
       const child = spawn('sh', ['-c', command], { cwd: root })
       let stdout = ''
       let stderr = ''
+      let settled = false
+      const finish = (): boolean => {
+        if (settled) return false
+        settled = true
+        clearTimeout(timer)
+        return true
+      }
+      const timer = setTimeout(() => {
+        if (!finish()) return
+        child.kill('SIGKILL')
+        fail(new Error(`shell command timed out after ${shellTimeoutMs}ms`))
+      }, shellTimeoutMs)
       child.stdout?.on('data', (chunk: { toString(): string }) => { stdout += String(chunk) })
       child.stderr?.on('data', (chunk: { toString(): string }) => { stderr += String(chunk) })
-      child.on('error', fail)
-      child.on('close', code => done({ code: code ?? 0, stdout: cut(stdout), stderr: cut(stderr) }))
+      child.on('error', error => { if (finish()) fail(error) })
+      child.on('close', code => { if (finish()) done({ code: code ?? 0, stdout: cut(stdout), stderr: cut(stderr) }) })
     }),
   }
 }
@@ -184,11 +204,15 @@ export const applyTool = async (tools: WorkerTools, call: ToolCall): Promise<str
  * @throws when the model never stops calling tools, or answers with nothing.
  */
 export const runWorker = async (options: WorkerOptions): Promise<WorkerResult> => {
-  const tools = options.tools ?? rootedTools(options.root)
+  const tools = options.tools ?? rootedTools(options.root, options.shellTimeoutMs)
   const maxSteps = options.maxSteps ?? 8
+  if (!Number.isInteger(maxSteps) || maxSteps < 1) throw new Error('maxSteps must be a positive integer')
+  const input = options.input.trim() || '(the person sent no text)'
+  const maxInput = options.maxInputChars ?? INPUT_CAP
+  if (!Number.isInteger(maxInput) || maxInput < 1) throw new Error('maxInputChars must be a positive integer')
   const messages: WorkerMessage[] = [
     { role: 'system', content: systemPrompt(options.root, options.ticket) },
-    { role: 'user', content: options.input.trim() || '(the person sent no text)' },
+    { role: 'user', content: input.length <= maxInput ? input : `${input.slice(0, maxInput)}\n… (${input.length} characters, cut)` },
   ]
   for (let step = 1; step <= maxSteps; step++) {
     const reply = await options.model(messages, WORKER_TOOLS)

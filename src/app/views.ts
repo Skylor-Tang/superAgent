@@ -292,14 +292,14 @@ export function createViews(runtime: Runtime) {
         : filter === 'subscribed' ? row.subscriptions > 0
           : filter === 'evaluating' ? row.evaluating
             : row.triggers24h > 0)
-      return { items: filtered.sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? '')), total: rows.length }
+      return { items: filtered.sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? '')).slice(0, 1000), total: rows.length }
     },
 
     /** Question 3: one Thread, from Trigger through Decision to the Tickets it reached. */
     thread(key: string) {
       const thread = store.threads.get(key)
       const rows = store.triggerThread(key, 60).map(triggerRow)
-      const threadDecisions = store.decisions.byThread(key)
+      const threadDecisions = store.decisions.byThread(key).slice(-200)
       return {
         key,
         label: threadLabel(thread, key),
@@ -334,7 +334,7 @@ export function createViews(runtime: Runtime) {
         if (filter === 'pending') return row.stage.stage === 'working' && row.stage.action === 'queued'
         return row.stage.stage === 'working'
       })
-      return { items, total: all.length }
+      return { items: items.slice(0, 1000), total: all.length }
     },
 
     /** One Ticket: why it exists, what it waits for, what it has been told, and what its worker did. */

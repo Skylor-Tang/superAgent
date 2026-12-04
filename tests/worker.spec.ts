@@ -91,6 +91,34 @@ test('a path outside the working directory is refused, not followed', async () =
   })
 })
 
+test('a hung shell command is killed at the worker deadline', async () => {
+  await withRoot(async root => {
+    const { model, seen } = scripted([
+      { content: '', toolCalls: [call('shell', { command: 'sleep 5' })] },
+      done('命令超时，已停止。'),
+    ])
+    const result = await runWorker({ input: '跑一个会卡住的命令', root, model, shellTimeoutMs: 50 })
+    assert.equal(result.summary, '命令超时，已停止。')
+    const answered = seen.filter(message => message.role === 'tool').map(message => message.content ?? '').join('\n')
+    assert.match(answered, /timed out after 50ms/, 'the timeout came back to the model as a tool result')
+  })
+})
+
+test('the task input and the step budget are bounded', async () => {
+  await withRoot(async root => {
+    let prompt = ''
+    const model: WorkerModel = async messages => {
+      prompt = messages.find(message => message.role === 'user')?.content ?? ''
+      return done('ok')
+    }
+    await runWorker({ input: 'x'.repeat(100), root, model, maxInputChars: 10 })
+    assert.equal(prompt.slice(0, 10), 'x'.repeat(10))
+    assert.match(prompt, /100 characters, cut/, 'the model is told the task text was cut')
+
+    await assert.rejects(() => runWorker({ input: 'x', root, model, maxSteps: 0 }), /positive integer/)
+  })
+})
+
 test('a worker that never stops calling tools fails instead of running forever', async () => {
   await withRoot(async root => {
     writeFileSync(join(root, 'README.md'), 'x\n')

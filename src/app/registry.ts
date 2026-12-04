@@ -30,6 +30,7 @@ export class SourceRegistry implements SourceScope {
   private readonly store: Store
   private readonly health: HealthBoard
   private readonly settings: () => Settings
+  private readonly shutdown = new AbortController()
 
   constructor(store: Store, health: HealthBoard, settings: () => Settings) {
     this.store = store
@@ -39,6 +40,9 @@ export class SourceRegistry implements SourceScope {
 
   /** Bind the Engine's Source role after construction, so a Source never needs the Engine to be built first. */
   attach(engine: EngineForSources): void { this.engine = engine }
+
+  /** Abort in-flight Source calls; a stop must not wait for a network timeout. */
+  stop(): void { this.shutdown.abort(new Error('superagent stopped')) }
 
   register(kind: SourceKind): void {
     if (this.kindsById.has(kind.id)) throw new Error(`Source kind ${kind.id} is registered twice`)
@@ -109,7 +113,7 @@ export class SourceRegistry implements SourceScope {
 
   /** A message a person wrote in the panel, for a Source whose write side is part of this product. */
   async post(sourceId: string, input: { scope: string; topic?: string; label?: string; actor: string; actorName?: string
-    text: string; human: boolean; addressed?: 'mention' | 'direct' }): Promise<{ triggerId: string }> {
+    text: string; human: boolean; id?: string; addressed?: 'mention' | 'direct' }): Promise<{ triggerId: string }> {
     const instance = this.instance(sourceId)
     if (!instance) throw new Error(`Unknown Source ${sourceId}`)
     if (!instance.kind.post) throw new Error(`Source ${sourceId} is fed by its own events, not by the panel`)
@@ -147,6 +151,7 @@ export class SourceRegistry implements SourceScope {
       store: this.store,
       receive: trigger => this.engine!.receive(trigger),
       now: () => new Date().toISOString(),
+      signal: this.shutdown.signal,
     }
   }
 

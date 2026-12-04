@@ -147,6 +147,25 @@ test('an ended Ticket resumes under its unchanged Mandate when a person writes a
   assert.equal(resumed.assignments.length, 2)
 })
 
+test('an automated message does not reopen an ended Ticket', () => {
+  const h = harness()
+  h.receive(message({ text: '@agent 请修复标题的错别字' }))
+  h.engine.evaluateDue()
+  const ticketId = h.decide(accept()).ticketId!
+  h.engine.report(ticketId, { state: 'ready', summary: 'done' })
+  const before = h.repo.tickets.get(ticketId)!
+  assert.equal(before.ended?.outcome, 'completed')
+
+  h.receive(message({
+    text: 'CI failed on main', human: false, actor: { source: SOURCE, id: 'ci-bot' }, addressed: undefined,
+  }))
+  h.engine.evaluateDue()
+  const after = h.repo.tickets.get(ticketId)!
+  assert.equal(after.ended?.outcome, 'completed', 'the Ticket stays ended')
+  assert.equal(after.inputs.length, before.inputs.length, 'the machine message never became an Input')
+  assert.equal(after.assignments.length, before.assignments.length, 'and no worker was resumed')
+})
+
 test('a Mandate the Policy no longer holds keeps the Ticket ended and gives the message back to Eval', () => {
   const h = harness()
   h.receive(message({ text: '@agent 请修复标题的错别字' }))

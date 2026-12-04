@@ -11,4 +11,6 @@ export interface SourceContext {
   /** Take in a Trigger. Returns whether it was stored, a duplicate, or filtered by the scope. */
   receive(trigger: Trigger): ReceiveResult
   now(): string
+  /** Aborted when the host stops, so a Source call does not keep the process waiting on its timeout. */
+  signal: AbortSignal
 }

@@ -102,25 +102,36 @@ export function createApi(runtime: Runtime) {
       }],
       [/^\/api\/sources\/([^/]+)\/events$/, async match => {
         const sourceId = decodeURIComponent(match[1]!)
-        const received = await runtime.registry.ingest(sourceId, { payload: body, headers })
-        // An event is the moment to run the clock, so the candidate appears without waiting for the timer.
-        runtime.passes.wake()
-        return { received }
+        if (!runtime.registry.instance(sourceId)) throw new HttpError(404, `Unknown Source ${sourceId}`)
+        try {
+          const received = await runtime.registry.ingest(sourceId, { payload: body, headers })
+          // An event is the moment to run the clock, so the candidate appears without waiting for the timer.
+          runtime.passes.wake()
+          return { received }
+        } catch (error) {
+          throw new HttpError(400, error instanceof Error ? error.message : String(error))
+        }
       }],
       [/^\/api\/sources\/([^/]+)\/posts$/, async match => {
         const sourceId = decodeURIComponent(match[1]!)
-        const result = await runtime.registry.post(sourceId, {
-          scope: str(body.room, 'room', 60),
-          ...optionalStr(body.topic, 80) ? { topic: String(body.topic) } : {},
-          actor: str(body.actor, 'actor', 200),
-          ...body.actorName ? { actorName: String(body.actorName) } : {},
-          text: str(body.text, 'text', LIMITS.chatMessage),
-          human: body.human !== false,
-          ...body.addressed === 'mention' || body.addressed === 'direct' ? { addressed: body.addressed } : {},
-        })
-        // A person writing is the moment to run the clock, so the panel shows the candidate without waiting for the timer.
-        runtime.passes.wake()
-        return result
+        if (!runtime.registry.instance(sourceId)) throw new HttpError(404, `Unknown Source ${sourceId}`)
+        try {
+          const result = await runtime.registry.post(sourceId, {
+            scope: str(body.room, 'room', 60),
+            ...optionalStr(body.topic, 80) ? { topic: String(body.topic) } : {},
+            actor: str(body.actor, 'actor', 200),
+            ...body.actorName ? { actorName: String(body.actorName) } : {},
+            ...optionalStr(body.id, 200) ? { id: String(body.id) } : {},
+            text: str(body.text, 'text', LIMITS.chatMessage),
+            human: body.human !== false,
+            ...body.addressed === 'mention' || body.addressed === 'direct' ? { addressed: body.addressed } : {},
+          })
+          // A person writing is the moment to run the clock, so the panel shows the candidate without waiting for the timer.
+          runtime.passes.wake()
+          return result
+        } catch (error) {
+          throw new HttpError(400, error instanceof Error ? error.message : String(error))
+        }
       }],
       [/^\/api\/decisions\/([^/]+)\/dismiss$/, match => engine.dismiss(decodeURIComponent(match[1]!))],
       [/^\/api\/triggers\/([^/]+)\/reevaluate$/, match => {
@@ -131,8 +142,11 @@ export function createApi(runtime: Runtime) {
       [/^\/api\/threads\/([^/]+)\/close$/, match => {
         const thread = decodeURIComponent(match[1]!)
         const source = thread.split(':')[0] ?? ''
+        if (!runtime.registry.instance(source)) throw new HttpError(404, `Unknown Source ${source}`)
         const outcome = body.outcome === 'closed' ? 'closed' : 'merged'
-        runtime.registry.close(source, thread.slice(source.length + 1), outcome)
+        try { runtime.registry.close(source, thread.slice(source.length + 1), outcome) } catch (error) {
+          throw new HttpError(400, error instanceof Error ? error.message : String(error))
+        }
         runtime.passes.wake()
         return { closed: true, outcome }
       }],
@@ -159,7 +173,11 @@ export function createApi(runtime: Runtime) {
         const block = decodeURIComponent(match[1]!) as SettingsBlock
         const revision = Number(body.revision)
         if (!Number.isInteger(revision)) throw new HttpError(400, 'revision is required')
-        const saved = runtime.settings.save(block, body.value, revision, 'panel')
+        let saved: { revision: number }
+        try { saved = runtime.settings.save(block, body.value, revision, 'panel') } catch (error) {
+          if (error instanceof RevisionConflict) throw error
+          throw new HttpError(400, error instanceof Error ? error.message : String(error))
+        }
         runtime.passes.wake()
         return { revision: saved.revision, policyVersion: runtime.settings.version() }
       }],

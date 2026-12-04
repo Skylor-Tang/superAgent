@@ -22,6 +22,8 @@ import type { HealthBoard } from './health.ts'
 import { reasonText } from '../core/reasons.ts'
 
 const NEEDS_CONFIRMATION = /(需要确认|确认一下|你确认|不确定|要不要|选哪个|which one|should i|do you want|can you confirm)/i
+/** A prepare command runs once per Ticket; it must not hold a worker slot forever. */
+const PREPARE_TIMEOUT_MS = 120_000
 
 /**
  * Worker slots, as the one rule that decides whether a turn may start: `maxWorkers` slots hold the work a Trigger starts,
@@ -142,17 +144,40 @@ export class LocalExecutor implements Executor {
     const ticket = this.store.tickets.get(payload.ticketId)
     if (!ticket || ticket.ended) return
     const assignment = ticket.assignments.find(item => item.id === payload.assignmentId)
-    if (!assignment || assignment.state === 'ended') return
+    // A queued launch for an Assignment that already started is stale: running it again would duplicate the first turn.
+    if (!assignment || assignment.state !== 'pending') return
     const settings = this.settings()
     if (settings.paused) throw new Later(5_000, 'Processing is paused')
     this.takeSlot(ticket.id, this.byPerson(ticket))
+    // The controller starts before preparation: `stop` and `stopAll` must be able to abort a prepare command too.
+    const controller = new AbortController()
+    this.turns.set(ticket.id, controller)
     try {
       const directory = ticket.execution?.directory
       if (!directory) throw new Error('The Ticket has no execution directory')
       mkdirSync(directory, { recursive: true })
       if (!this.store.kvGet(`prepared:${ticket.id}`)) {
         if (settings.executor.prepare.trim()) {
-          const result = await this.run(settings.executor.prepare, directory, undefined)
+          const timer = setTimeout(() => controller.abort(new Error(`prepare timed out after ${PREPARE_TIMEOUT_MS}ms`)), PREPARE_TIMEOUT_MS)
+          let result: { code: number; stdout: string; stderr: string }
+          try {
+            result = await this.run(settings.executor.prepare, directory, undefined, controller.signal)
+          } catch (error) {
+            if (controller.signal.aborted) {
+              // A host stop leaves the pending Assignment and its launch effect for the next start; a prepare timeout is
+              // a failed Ticket, because the same command would likely hang again.
+              if (/superagent stopped/i.test(String(controller.signal.reason))) throw error
+              const current = this.store.tickets.get(ticket.id)
+              if (current && !current.ended) {
+                this.engine().report(ticket.id, { state: 'failed', summary: `准备命令失败：${error instanceof Error ? error.message : String(error)}` })
+                this.health.fail('worker', 'a prepare command failed')
+              }
+              return
+            }
+            throw error
+          } finally {
+            clearTimeout(timer)
+          }
           if (result.code !== 0) {
             this.engine().report(ticket.id, { state: 'failed', summary: `准备命令失败（退出码 ${result.code}）：${result.stderr.slice(-400)}` })
             this.health.fail('worker', 'a prepare command failed')
@@ -164,11 +189,14 @@ export class LocalExecutor implements Executor {
       // The Ticket may have ended, or processing may have paused, while preparation ran: start no turn for it.
       const current = this.store.tickets.get(ticket.id)
       if (!current || current.ended) return
+      // A host stop before the Assignment started leaves the launch effect queued for the next start.
+      if (controller.signal.aborted) throw new Error('superagent stopped')
       if (this.settings().paused) throw new Later(5_000, 'Processing is paused')
       writeFileSync(join(directory, 'assignment.md'), this.assignmentText(ticket))
       this.engine().assignmentStarted(ticket.id, assignment.id)
-      await this.turn(ticket.id, assignment.id, true)
+      await this.turn(ticket.id, assignment.id, controller)
     } finally {
+      if (this.turns.get(ticket.id) === controller) this.turns.delete(ticket.id)
       this.busy.delete(ticket.id)
     }
   }
@@ -178,10 +206,12 @@ export class LocalExecutor implements Executor {
     const ticket = this.store.tickets.get(payload.ticketId)
     const assignment = ticket?.assignments.find(item => item.id === payload.assignmentId)
     if (!ticket || ticket.ended || !assignment || assignment.state !== 'running') return
+    // A delivery queued before the launch turn took the Inputs has nothing left to hand over.
+    if (!ticket.undelivered.length) return
     if (this.settings().paused) throw new Later(5_000, 'Processing is paused')
     this.takeSlot(ticket.id, this.byPerson(ticket))
     try {
-      await this.turn(ticket.id, assignment.id, false)
+      await this.turn(ticket.id, assignment.id)
     } finally {
       this.busy.delete(ticket.id)
     }
@@ -199,20 +229,19 @@ export class LocalExecutor implements Executor {
    * One worker turn: take the undelivered Inputs, report them delivered and read, do the work, then report. A turn is
    * cancellable by `stop`, and its abort is not a failure.
    */
-  private async turn(ticketId: string, assignmentId: string, launch: boolean): Promise<void> {
+  private async turn(ticketId: string, assignmentId: string, controller = new AbortController()): Promise<void> {
     const ticket = this.store.tickets.get(ticketId)
-    if (!ticket || ticket.ended) return
+    if (!ticket || ticket.ended || controller.signal.aborted) return
     const settings = this.settings()
     if (settings.paused) throw new Later(5_000, 'Processing is paused')
     const ids = [...ticket.undelivered]
-    if (!launch) this.engine().inputsDelivered(ticketId, assignmentId, ids)
+    this.engine().inputsDelivered(ticketId, assignmentId, ids)
     this.engine().inputsRead(ticketId, ids)
     const inputs = ids.flatMap(id => {
       const input = ticket.inputs.find(item => item.id === id)
       return input ? [input] : []
     })
     const texts = inputs.map(input => this.textOf(input))
-    const controller = new AbortController()
     this.turns.set(ticketId, controller)
     try {
       const lastText = texts.at(-1) ?? this.store.triggers.get(ticket.origin.triggerId)?.text ?? ''
@@ -262,7 +291,7 @@ export class LocalExecutor implements Executor {
       this.engine().report(ticketId, { state: 'failed', summary: error instanceof Error ? error.message : String(error) })
       this.health.fail('worker', error instanceof Error ? error.message : String(error))
     } finally {
-      this.turns.delete(ticketId)
+      if (this.turns.get(ticketId) === controller) this.turns.delete(ticketId)
       try { this.engine().turnEnded(ticketId, assignmentId) } catch { /* the Ticket may have ended during the turn */ }
     }
   }

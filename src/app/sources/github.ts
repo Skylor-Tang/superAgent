@@ -223,7 +223,7 @@ export const githubSource: SourceKind = {
   },
 
   /** Post the reply as a comment on the issue or pull request the Ticket came from. A CI Thread takes no comment. */
-  async send(_ctx, config, message) {
+  async send(ctx, config, message) {
     const settings = asConfig(config)
     const match = /^(issue|pr)#(\d+)$/.exec(message.channel.thread)
     if (!match) return 'gone'
@@ -237,18 +237,26 @@ export const githubSource: SourceKind = {
     // A retry after a timeout may follow a POST GitHub already accepted: the marker makes that visible before posting again.
     const marker = `<!-- dsh-superagent:${message.id} -->`
     try {
-      const listed = await sourceFetch(`${path}/comments?per_page=100`, { headers })
-      if (listed.status === 404 || listed.status === 410) return 'gone'
-      if (!listed.ok) return 'waiting'
-      const existing = await listed.json() as unknown
-      if (Array.isArray(existing) && existing.some(item => {
-        const body = item && typeof item === 'object' && 'body' in item ? item.body : undefined
-        return typeof body === 'string' && body.includes(marker)
-      })) return 'sent'
+      // Read every page: a busy issue can have more than the first hundred comments, and the marker may be on any page.
+      // The bound keeps a provider that ignores `page` from looping forever; a marker beyond it is safer to wait on.
+      for (let page = 1; page <= 1000; page++) {
+        const listed = await sourceFetch(`${path}/comments?per_page=100&page=${page}`, { headers, signal: ctx.signal })
+        if (listed.status === 404 || listed.status === 410) return 'gone'
+        if (!listed.ok) return 'waiting'
+        const existing = await listed.json() as unknown
+        if (!Array.isArray(existing)) return 'waiting'
+        if (existing.some(item => {
+          const body = item && typeof item === 'object' && 'body' in item ? item.body : undefined
+          return typeof body === 'string' && body.includes(marker)
+        })) return 'sent'
+        if (existing.length < 100) break
+        if (page === 1000) return 'waiting'
+      }
 
       const response = await sourceFetch(`${path}/comments`, {
         method: 'POST',
         headers: { ...headers, 'content-type': 'application/json' },
+        signal: ctx.signal,
         body: JSON.stringify({ body: `${message.text}\n\n${marker}` }),
       })
       if (response.status === 404 || response.status === 410) return 'gone'
