@@ -5,10 +5,14 @@ import type { Conversation, DecisionRow, HealthRow, HistoryRow, Overview, Search
 const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
   const response = await fetch(path, {
     ...init,
-    headers: { 'content-type': 'application/json', ...init?.headers },
+    headers: { accept: 'application/json', 'content-type': 'application/json', ...init?.headers },
+    signal: init?.signal ?? AbortSignal.timeout(15_000),
   })
-  const body = await response.json() as T & { error?: string }
-  if (!response.ok) throw new Error(body.error ?? `Request failed (${response.status})`)
+  const text = await response.text()
+  let body: (T & { error?: string }) | undefined
+  try { body = text ? JSON.parse(text) as T & { error?: string } : undefined } catch { /* handled below */ }
+  if (!response.ok) throw new Error(body?.error ?? (text ? `Request failed (${response.status}): ${text.slice(0, 300)}` : `Request failed (${response.status})`))
+  if (!body) throw new Error('The server returned an empty response')
   return body
 }
 
@@ -21,16 +25,18 @@ export const api = {
     request<Conversation>(`/api/sources/${encodeURIComponent(source)}/conversation?room=${encodeURIComponent(room)}${topic ? `&topic=${encodeURIComponent(topic)}` : ''}`),
   post: (source: string, body: { room: string; topic?: string; actor: string; actorName?: string; text: string; human?: boolean; addressed?: 'mention' | 'direct' }) =>
     request<{ triggerId: string }>(`/api/sources/${encodeURIComponent(source)}/posts`, { method: 'POST', body: JSON.stringify(body) }),
-  threads: (filter: string) => request<{ items: ThreadRow[]; total: number }>(`/api/threads?filter=${filter}`),
+  threads: (filter: string, limit = 100, offset = 0) => request<{ items: ThreadRow[]; total: number }>(`/api/threads?filter=${filter}&limit=${limit}&offset=${offset}`),
   thread: (key: string) => request<ThreadDetail>(`/api/threads/${encodeURIComponent(key)}`),
-  decisions: (filter: string) => request<{ items: DecisionRow[]; total: number }>(`/api/decisions?filter=${filter}`),
+  decisions: (filter: string, limit = 100, offset = 0) => request<{ items: DecisionRow[]; total: number }>(`/api/decisions?filter=${filter}&limit=${limit}&offset=${offset}`),
   dismiss: (id: string) => request<DecisionRow>(`/api/decisions/${encodeURIComponent(id)}/dismiss`, { method: 'POST' }),
-  tickets: (filter: string) => request<{ items: TicketRow[]; total: number }>(`/api/tickets?filter=${filter}`),
+  tickets: (filter: string, limit = 100, offset = 0) => request<{ items: TicketRow[]; total: number }>(`/api/tickets?filter=${filter}&limit=${limit}&offset=${offset}`),
   ticket: (id: string) => request<TicketDetail>(`/api/tickets/${encodeURIComponent(id)}`),
+  ticketResult: (id: string) => request<{ text: string }>(`/api/tickets/${encodeURIComponent(id)}/result`),
   stop: (id: string, reason?: string) => request<TicketRow>(`/api/tickets/${encodeURIComponent(id)}/stop`, { method: 'POST', body: JSON.stringify({ reason }) }),
   retry: (id: string) => request<TicketRow>(`/api/tickets/${encodeURIComponent(id)}/retry`, { method: 'POST', body: '{}' }),
   status: (id: string) => request<{ asked: boolean }>(`/api/tickets/${encodeURIComponent(id)}/status`, { method: 'POST', body: '{}' }),
   note: (id: string, text: string) => request<TicketRow>(`/api/tickets/${encodeURIComponent(id)}/note`, { method: 'POST', body: JSON.stringify({ text }) }),
+  answer: (id: string, text: string) => request<TicketRow>(`/api/tickets/${encodeURIComponent(id)}/answer`, { method: 'POST', body: JSON.stringify({ text }) }),
   reply: (id: string, text: string, triggerId?: string) =>
     request<{ id: string }>(`/api/tickets/${encodeURIComponent(id)}/reply`, { method: 'POST', body: JSON.stringify({ purpose: 'answer', text, triggerId }) }),
   reevaluate: (triggerId: string) => request<{ queued: boolean }>(`/api/triggers/${encodeURIComponent(triggerId)}/reevaluate`, { method: 'POST', body: '{}' }),
@@ -42,6 +48,7 @@ export const api = {
   saveSettings: (block: string, value: unknown, revision: number) =>
     request<{ revision: number; policyVersion: string }>(`/api/settings/${encodeURIComponent(block)}`, { method: 'POST', body: JSON.stringify({ value, revision }) }),
   pause: (paused: boolean) => request<{ paused: boolean }>('/api/pause', { method: 'POST', body: JSON.stringify({ paused }) }),
+  retryReceipt: (id: string) => request<{ retried: boolean }>(`/api/receipts/${encodeURIComponent(id)}/retry`, { method: 'POST', body: '{}' }),
   search: (query: string) => request<SearchResult>(`/api/search?q=${encodeURIComponent(query)}`),
 }
 

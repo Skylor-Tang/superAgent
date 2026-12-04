@@ -116,6 +116,7 @@ export class SourceRegistry implements SourceScope {
     text: string; human: boolean; id?: string; addressed?: 'mention' | 'direct' }): Promise<{ triggerId: string }> {
     const instance = this.instance(sourceId)
     if (!instance) throw new Error(`Unknown Source ${sourceId}`)
+    if (!this.settings().sources[sourceId]?.enabled) throw new Error(`Source ${sourceId} is off`)
     if (!instance.kind.post) throw new Error(`Source ${sourceId} is fed by its own events, not by the panel`)
     return instance.kind.post(this.context(sourceId), instance.config, input)
   }
@@ -127,6 +128,7 @@ export class SourceRegistry implements SourceScope {
   async ingest(sourceId: string, event: {
     payload: Record<string, unknown>
     headers: Record<string, string | undefined>
+    rawBody?: string
   }): Promise<'stored' | 'duplicate' | 'filtered' | 'ignored'> {
     const instance = this.instance(sourceId)
     if (!instance) throw new Error(`Unknown Source ${sourceId}`)

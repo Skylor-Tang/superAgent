@@ -62,6 +62,18 @@ export class Outbox implements OutboxPort {
   /** Withdraw a message that has not gone out; a withdrawn message settles as dropped, never queued again. */
   withdraw(id: string): void { this.store.receiptWithdraw(id) }
 
+  /** Give a pending message a fresh attempt now, without waiting for its backoff. */
+  retry(id: string): boolean {
+    const receipt = this.store.receipt(id)
+    if (!receipt || receipt.status !== 'pending') return false
+    const message: OutboundMessage = {
+      id: receipt.id, channel: receipt.channel, text: receipt.text, kind: receipt.kind as OutboundMessage['kind'],
+      ...receipt.ticketId ? { ticketId: receipt.ticketId } : {},
+    }
+    this.effects.enqueue('reply', id, message)
+    return true
+  }
+
   /**
    * Send one message: wait behind an earlier message of its own Ticket to the same conversation, drop it when the
    * conversation is gone, and retry anything else.

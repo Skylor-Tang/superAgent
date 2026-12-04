@@ -42,3 +42,23 @@ test('thread reads and disposition joins use the indexed path, and decision coun
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('recent domain events survive reopening the store', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'superagent-events-'))
+  const file = join(dir, 'state.sqlite')
+  try {
+    const first = new Store(file)
+    first.events.append({ type: 'ticket.created', at: '2026-01-01T00:00:01.000Z', data: { ticketId: 'ticket-1' } })
+    first.events.append({ type: 'ticket.ended', at: '2026-01-01T00:00:02.000Z', data: { ticketId: 'ticket-1' } })
+    first.close()
+
+    const second = new Store(file)
+    try {
+      const events = second.events.recent(10)
+      assert.deepEqual(events.map(event => event.type), ['ticket.ended', 'ticket.created'], 'newest first, across a reopen')
+      assert.deepEqual(events[1]?.data, { ticketId: 'ticket-1' })
+    } finally { second.close() }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

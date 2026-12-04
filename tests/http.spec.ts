@@ -1,6 +1,7 @@
 /** The management API's failure codes: bad input is a 400, an unknown Source is a 404, never an unexplained 500. */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -38,6 +39,26 @@ const post = (base: string, path: string, body: unknown): Promise<Response> =>
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   })
 
+test('API responses carry the local-control security headers', async () => {
+  await withApi(async base => {
+    const response = await fetch(`${base}/api/healthz`)
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('x-frame-options'), 'DENY')
+    assert.match(response.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/)
+  })
+})
+
+test('the backup endpoint returns a consistent SQLite file', async () => {
+  await withApi(async base => {
+    const response = await fetch(`${base}/api/backup`)
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('content-type'), 'application/vnd.sqlite3')
+    assert.match(response.headers.get('content-disposition') ?? '', /attachment; filename="superagent-.*\.sqlite"/)
+    const bytes = Buffer.from(await response.arrayBuffer())
+    assert.equal(bytes.subarray(0, 16).toString('utf8'), 'SQLite format 3\u0000', 'a real SQLite header')
+  })
+})
+
 test('invalid settings and Source input are refused with a 400', async () => {
   await withApi(async (base, runtime) => {
     const revision = runtime.settings.revision()
@@ -53,6 +74,49 @@ test('invalid settings and Source input are refused with a 400', async () => {
 
     const stale = await post(base, '/api/settings/eval', { revision: revision - 1, value: runtime.settings.current().eval })
     assert.equal(stale.status, 409, 'a stale revision is still a conflict, not a validation error')
+  })
+})
+
+test('the API passes the raw webhook body through, so a signature can be enforced', async () => {
+  await withApi(async (base, runtime) => {
+    const config = runtime.settings.current().sources.github!.config
+    runtime.settings.save('source:github', {
+      enabled: true,
+      config: { ...config, repo: 'acme/web', webhookSecret: 'secret' },
+    }, runtime.settings.revision(), 'tool')
+    const payload = {
+      action: 'opened',
+      issue: { number: 7, title: 'Typo', body: '@superagent fix', user: { login: 'octocat', type: 'User' } },
+      repository: { full_name: 'acme/web', default_branch: 'main' },
+    }
+    const raw = JSON.stringify(payload)
+    const signature = `sha256=${createHmac('sha256', 'secret').update(raw).digest('hex')}`
+    const signed = await fetch(`${base}/api/sources/github/events`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json', 'x-github-event': 'issues', 'x-github-delivery': 'http-signed',
+        'x-hub-signature-256': signature,
+      },
+      body: raw,
+    })
+    assert.equal(signed.status, 200)
+    assert.equal((await signed.json() as { received: string }).received, 'stored')
+
+    const forged = await fetch(`${base}/api/sources/github/events`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-github-event': 'issues', 'x-hub-signature-256': 'sha256=bad' },
+      body: raw,
+    })
+    assert.equal(forged.status, 400)
+  })
+})
+
+test('a disabled Source refuses a panel post', async () => {
+  await withApi(async (base, runtime) => {
+    const source = runtime.settings.current().sources.forum!
+    runtime.settings.save('source:forum', { enabled: false, config: source.config }, runtime.settings.revision(), 'tool')
+    const response = await post(base, '/api/sources/forum/posts', { room: 'general', actor: 'mei', text: 'hello' })
+    assert.equal(response.status, 400)
   })
 })
 

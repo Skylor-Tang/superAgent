@@ -2,17 +2,21 @@
 import { useEffect, useState } from 'react'
 import { api, useQuery } from '../api.ts'
 import type { PageProps } from '../page.ts'
-import { ago, Btn, Card, CardHead, Chip, Dot, Empty, Icon, Segmented, clockTime, decisionLabel, fullTime, reasonZh, strengthLabel } from '../ui.tsx'
+import { ago, Btn, Card, CardHead, Chip, Confirm, Dot, Empty, Icon, LoadError, Segmented, clockTime, fullTime, useDomain } from '../ui.tsx'
 import { useLocale } from '../locale.tsx'
 import type { TriggerRow } from '../types.ts'
 
 export function TriggerPage({ param, go, notify }: PageProps) {
   const { t } = useLocale()
+  const domain = useDomain()
   const [filter, setFilter] = useState<'new' | 'subscribed' | 'evaluating' | 'all'>('new')
-  const threads = useQuery(() => api.threads(filter), [filter], 4_000)
+  const [limit, setLimit] = useState(100)
+  const threads = useQuery(() => api.threads(filter, limit), [filter, limit], 4_000)
+  useEffect(() => { setLimit(100) }, [filter])
   const [selected, setSelected] = useState<string | undefined>(param)
+  const [confirmUnsubscribe, setConfirmUnsubscribe] = useState(false)
 
-  useEffect(() => { if (param) setSelected(param) }, [param])
+  useEffect(() => { setSelected(param) }, [param])
   useEffect(() => {
     if (!selected && threads.data?.items[0]) setSelected(threads.data.items[0].key)
   }, [threads.data, selected])
@@ -51,10 +55,10 @@ export function TriggerPage({ param, go, notify }: PageProps) {
           />
         </div>
         <div className="card-body tight" style={{ maxHeight: '62vh', overflow: 'auto' }}>
-          {!threads.data?.items.length ? <Empty title={t('tg.empty.threads')} hint={t('tg.empty.threads.hint')} /> : null}
+          {threads.error ? <LoadError message={threads.error} onRetry={threads.reload} /> : !threads.data?.items.length ? <Empty title={t('tg.empty.threads')} hint={t('tg.empty.threads.hint')} /> : null}
           <div className="list">
             {threads.data?.items.map(thread => (
-              <button key={thread.key} className={`list-row ${selected === thread.key ? 'selected' : ''}`} onClick={() => setSelected(thread.key)}>
+              <button key={thread.key} className={`list-row ${selected === thread.key ? 'selected' : ''}`} onClick={() => { setSelected(thread.key); window.location.hash = `#/trigger/${encodeURIComponent(thread.key)}` }}>
                 <span style={{ paddingTop: 5 }}>
                   <Dot tone={thread.evaluating ? 'observe' : thread.subscriptions ? 'working' : 'idle'} />
                 </span>
@@ -68,11 +72,17 @@ export function TriggerPage({ param, go, notify }: PageProps) {
               </button>
             ))}
           </div>
+          {threads.data && threads.data.total > threads.data.items.length && limit < 1000 ? (
+            <div className="card-foot row spread">
+              <span>{t('list.showing', { shown: threads.data.items.length, total: threads.data.total })}</span>
+              <Btn size="sm" variant="ghost" onClick={() => setLimit(value => Math.min(1000, value + 100))}>{t('list.loadMore')}</Btn>
+            </div>
+          ) : null}
         </div>
       </Card>
 
       <Card>
-        {!detail.data ? (
+        {detail.error ? <LoadError message={detail.error} onRetry={detail.reload} /> : !detail.data ? (
           <div className="loading">{t('tg.selectThread')}</div>
         ) : (
           <>
@@ -84,9 +94,7 @@ export function TriggerPage({ param, go, notify }: PageProps) {
                   {detail.data.evaluating ? <Chip tone="amber">{t('tg.evaluating', { strength: detail.data.evaluating.strength })}</Chip> : null}
                   {detail.data.pending.length ? <Chip tone="line">{t('tg.pending', { count: detail.data.pending.length })}</Chip> : null}
                   {detail.data.subscriptions.length
-                    ? <Btn size="sm" variant="danger" onClick={async () => {
-                      try { await api.unsubscribe(detail.data!.key); detail.reload(); notify(t('tg.unsubscribed')) } catch (error) { notify(String(error), true) }
-                    }}>{t('tg.unsubscribe')}</Btn>
+                    ? <Btn size="sm" variant="danger" onClick={() => setConfirmUnsubscribe(true)}>{t('tg.unsubscribe')}</Btn>
                     : null}
                 </span>
               }
@@ -140,9 +148,9 @@ export function TriggerPage({ param, go, notify }: PageProps) {
                         </div>
                         {decision ? (
                           <div className={`tl-note ${decision.kind === 'accept' ? 'decision' : decision.kind === 'unavailable' ? 'err' : 'warn'}`}>
-                            <b>{decisionLabel[decision.kind]}</b>
-                            {' · '}{strengthLabel(decision.strength)}
-                            {' · '}{reasonZh(decision)}
+                            <b>{domain.decisionLabel[decision.kind]}</b>
+                            {' · '}{domain.strengthLabel(decision.strength)}
+                            {' · '}{domain.reasonText(decision)}
                             {decision.rules.length ? <> {' · '}{t('tg.matched', { rules: decision.rules.join(t('list.separator')) })}</> : null}
                             {decision.ticketId ? (
                               <button className="chip teal" style={{ border: 0, marginLeft: 6, cursor: 'pointer' }}
@@ -166,10 +174,10 @@ export function TriggerPage({ param, go, notify }: PageProps) {
                       <div key={decision.id} className="h">
                         <span className="mono faint" style={{ width: 62 }}>{clockTime(decision.at)}</span>
                         <Chip tone={decision.kind === 'accept' ? 'teal' : decision.kind === 'stop' ? 'orange' : decision.kind === 'unavailable' ? 'red' : 'line'}>
-                          {decisionLabel[decision.kind]}
+                          {domain.decisionLabel[decision.kind]}
                         </Chip>
-                        <span className="muted truncate" style={{ flex: 1 }}>{reasonZh(decision)}</span>
-                        <span className="faint">{strengthLabel(decision.strength)}</span>
+                        <span className="muted truncate" style={{ flex: 1 }}>{domain.reasonText(decision)}</span>
+                        <span className="faint">{domain.strengthLabel(decision.strength)}</span>
                       </div>
                     ))}
                   </div>
@@ -182,6 +190,18 @@ export function TriggerPage({ param, go, notify }: PageProps) {
           </>
         )}
       </Card>
+      <Confirm
+        open={confirmUnsubscribe}
+        danger
+        title={t('tg.unsubscribe.title')}
+        body={t('tg.unsubscribe.body')}
+        confirmLabel={t('tg.unsubscribe.confirm')}
+        onCancel={() => setConfirmUnsubscribe(false)}
+        onConfirm={async () => {
+          setConfirmUnsubscribe(false)
+          try { await api.unsubscribe(detail.data!.key); detail.reload(); notify(t('tg.unsubscribed')) } catch (error) { notify(String(error), true) }
+        }}
+      />
     </div>
   )
 }

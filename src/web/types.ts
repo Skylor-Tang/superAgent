@@ -117,7 +117,7 @@ export interface Overview {
   problems: HealthRow[]
   failing: ReceiptRow[]
   flow: { received: number; filtered: number; fannedOut: number; decisions: number; accepted: number; ignored: number; stopped: number; unavailable: number }
-  load: { active: number; max: number; working: number; idle: number; open: number }
+  load: { active: number; max: number; working: number; queued: number; idle: number; open: number }
   recentTickets: TicketRow[]
 }
 
@@ -152,6 +152,7 @@ export interface SourceInstance {
 export interface Sources {
   instances: SourceInstance[]
   dropped: ReceiptRow[]
+  outbox: ReceiptRow[]
 }
 
 export interface ForumMessage {
@@ -214,6 +215,7 @@ export interface TicketDetail extends TicketRow {
   threads: string[]
   canRetry: boolean
   mayRequestStatus: boolean
+  answerTo?: string
 }
 
 export interface SettingsView {

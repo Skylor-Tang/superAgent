@@ -100,6 +100,12 @@ export class Store implements Repositories {
 
   close(): void { this.db.close() }
 
+  /** Write a consistent copy of the live database, including committed WAL pages, to a new file. */
+  backup(destination: string): void {
+    const escaped = destination.replace(/'/g, "''")
+    this.db.exec(`VACUUM INTO '${escaped}'`)
+  }
+
   // -------------------------------------------------------------- transactions
 
   atomic<T>(work: () => T): T {
@@ -164,7 +170,11 @@ export class Store implements Repositories {
     },
     list: (): Ticket[] => Store.parseAll<Ticket>(this.all<{ json: string }>("SELECT json FROM ticket ORDER BY json_extract(json, '$.createdAt'), id")),
     open: (): Ticket[] => Store.parseAll<Ticket>(this.all<{ json: string }>("SELECT json FROM ticket WHERE open = 1 ORDER BY json_extract(json, '$.createdAt'), id")),
+    ended: (): Ticket[] => Store.parseAll<Ticket>(this.all<{ json: string }>("SELECT json FROM ticket WHERE open = 0 ORDER BY json_extract(json, '$.createdAt') DESC, id DESC")),
     active: (): Ticket[] => Store.parseAll<Ticket>(this.all<{ json: string }>("SELECT json FROM ticket WHERE active = 1 ORDER BY json_extract(json, '$.createdAt'), id")),
+    count: (kind: 'open' | 'ended' | 'all' = 'all'): number => Number(this.one<{ n: number }>(kind === 'all'
+      ? 'SELECT COUNT(*) AS n FROM ticket'
+      : `SELECT COUNT(*) AS n FROM ticket WHERE open = ${kind === 'open' ? 1 : 0}`)?.n ?? 0),
   }
 
   decisions = {
@@ -173,12 +183,12 @@ export class Store implements Repositories {
       this.db.prepare('INSERT OR REPLACE INTO decision (id, thread_key, at, json) VALUES (?, ?, ?, ?)')
         .run(decision.id, decision.threadKey, decision.at, JSON.stringify(decision))
     },
-    byThread: (key: string, limit = 1000): Decision[] => Store.parseAll<Decision>(this.all<{ json: string }>('SELECT json FROM decision WHERE thread_key = ? ORDER BY at, id LIMIT ?', key, limit)),
+    byThread: (key: string): Decision[] => Store.parseAll<Decision>(this.all<{ json: string }>('SELECT json FROM decision WHERE thread_key = ? ORDER BY at, id', key)),
     list: (limit = 200): Decision[] => Store.parseAll<Decision>(this.all<{ json: string }>('SELECT json FROM decision ORDER BY at DESC, id LIMIT ?', limit)),
-    byKind: (kind: string | undefined, limit = 500): Decision[] => kind
+    byKind: (kind: string | undefined, limit = 500, offset = 0): Decision[] => kind
       ? Store.parseAll<Decision>(this.all<{ json: string }>(
-        "SELECT json FROM decision WHERE json_extract(json, '$.kind') = ? ORDER BY at DESC, id LIMIT ?", kind, limit))
-      : Store.parseAll<Decision>(this.all<{ json: string }>('SELECT json FROM decision ORDER BY at DESC, id LIMIT ?', limit)),
+        "SELECT json FROM decision WHERE json_extract(json, '$.kind') = ? ORDER BY at DESC, id LIMIT ? OFFSET ?", kind, limit, offset))
+      : Store.parseAll<Decision>(this.all<{ json: string }>('SELECT json FROM decision ORDER BY at DESC, id LIMIT ? OFFSET ?', limit, offset)),
     count: (kind?: string): number => Number(this.one<{ n: number }>(kind
       ? "SELECT COUNT(*) AS n FROM decision WHERE json_extract(json, '$.kind') = ?"
       : 'SELECT COUNT(*) AS n FROM decision', ...(kind ? [kind] : []))?.n ?? 0),
@@ -197,6 +207,19 @@ export class Store implements Repositories {
       judged: Number(row?.judged ?? 0), accepted: Number(row?.accepted ?? 0), ignored: Number(row?.ignored ?? 0),
       stopped: Number(row?.stopped ?? 0), unavailable: Number(row?.unavailable ?? 0),
     }
+  }
+
+  // -------------------------------------------------------------- domain events
+
+  /** The recent domain events, oldest last. Bounded so the panel's activity strip cannot grow without limit. */
+  events = {
+    append: (event: { type: string; at: string; data: unknown }): void => {
+      this.db.prepare('INSERT INTO event (at, type, json) VALUES (?, ?, ?)').run(event.at, event.type, JSON.stringify(event.data))
+      this.db.prepare('DELETE FROM event WHERE seq <= (SELECT seq FROM event ORDER BY seq DESC LIMIT 1 OFFSET 2000)').run()
+    },
+    recent: (limit = 40): { type: string; at: string; data: unknown }[] =>
+      this.all<{ type: string; at: string; json: string }>('SELECT type, at, json FROM event ORDER BY seq DESC LIMIT ?', limit)
+        .map(row => ({ type: row.type, at: row.at, data: Store.parse<unknown>(row.json) })),
   }
 
   // -------------------------------------------------------------- key-value

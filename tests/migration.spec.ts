@@ -32,6 +32,7 @@ test('a fresh file ends at the newest version, with every table and column it ne
       assert.ok(columns(db, 'forum_message').includes('topic'), 'the newest step reached the column')
       assert.ok(columns(db, 'effect').includes('generation'), 'an effect row can be replaced while its handler runs')
       assert.ok(tables(db).includes('trigger_thread'), 'triggers are indexed by thread')
+      assert.ok(tables(db).includes('event'), 'domain events have a durable table')
       assert.deepEqual(runMigrations(db), [], 'a second start replays nothing')
 
       const recorded = db.prepare("SELECT value FROM meta WHERE key = 'applied.1'").get() as { value?: string }
@@ -75,7 +76,7 @@ test('a file that records its version in the old key-value table is upgraded in 
         INSERT INTO kv (key, value) VALUES ('schema', '2');
       `)
       assert.equal(schemaVersion(db), 2, 'the old record is still read')
-      assert.deepEqual(runMigrations(db), [3, 4], 'only the steps after the recorded version are applied')
+      assert.deepEqual(runMigrations(db), [3, 4, 5], 'only the steps after the recorded version are applied')
       assert.equal(schemaVersion(db), SCHEMA_VERSION)
     } finally { db.close() }
   })

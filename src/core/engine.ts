@@ -146,6 +146,24 @@ export class Engine {
   /** Drop every Ticket's Subscription to a Thread, until a new Decision subscribes one again. */
   unsubscribe(thread: string): boolean { return this.repo.atomic(() => this.tickets.dropSubscriptions(thread, 'person')) }
 
+  /**
+   * A person answers the worker's open question. The answer becomes a human Input, and the same text is queued for the
+   * conversation that asked it when that conversation still exists.
+   */
+  answer(ticketId: string, text: string): Ticket {
+    return this.repo.atomic(() => {
+      const triggerId = this.repo.tickets.get(ticketId)?.attention?.triggerId
+      const ticket = this.tickets.answer(ticketId, text)
+      try {
+        this.replies.reply({ purpose: 'answer', ticketId, text, ...triggerId ? { triggerId } : {} })
+      } catch (error) {
+        // A Ticket without a Channel still needs the worker to receive the answer; the panel shows the Input either way.
+        if (!(error instanceof UserError)) throw error
+      }
+      return ticket
+    })
+  }
+
   /** A person stops a Ticket, which withdraws its Mandate: it ends and receives nothing more. */
   stopTicket(ticketId: string, reason?: string): Ticket { return this.repo.atomic(() => this.tickets.stop(ticketId, reason)) }
 
@@ -230,7 +248,7 @@ export type EngineForSources = Pick<Engine, 'receive' | 'bindThread' | 'threadCl
 /** What the main Session asks of the Engine. */
 export type EngineForMainSession = Pick<Engine, 'candidate' | 'candidateDelivered' | 'decide' | 'attach' | 'reply' | 'requestStatus' | 'note'>
 /** What people ask of the Engine, through the panel or the main Session. */
-export type EngineForPeople = Pick<Engine, 'stopTicket' | 'retryTicket' | 'reevaluate' | 'unsubscribe' | 'dismiss'>
+export type EngineForPeople = Pick<Engine, 'answer' | 'stopTicket' | 'retryTicket' | 'reevaluate' | 'unsubscribe' | 'dismiss'>
 /** What Settings tells the Engine. */
 export type EngineForSettings = Pick<Engine, 'policyChanged'>
 /** What the Executor tells the Engine, and what its workers ask of it. */

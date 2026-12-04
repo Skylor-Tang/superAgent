@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Engine } from '../src/core/engine.ts'
-import { followupOwners, threadKey, type Ticket } from '../src/core/model.ts'
+import { followupOwners, threadKey, waitsForPerson, type Ticket } from '../src/core/model.ts'
 import { settingsPolicy, assessmentOutcome, type Settings } from '../src/app/policy.ts'
 import { policyEffects } from '../src/app/policy.ts'
 import { ticketStage } from '../src/core/stage.ts'
@@ -164,6 +164,26 @@ test('an automated message does not reopen an ended Ticket', () => {
   assert.equal(after.ended?.outcome, 'completed', 'the Ticket stays ended')
   assert.equal(after.inputs.length, before.inputs.length, 'the machine message never became an Input')
   assert.equal(after.assignments.length, before.assignments.length, 'and no worker was resumed')
+})
+
+test('a person\'s answer lifts the blocked handoff and reaches the worker', () => {
+  const h = harness()
+  h.receive(message({ text: '@agent 请修复标题的错别字' }))
+  h.engine.evaluateDue()
+  const ticketId = h.decide(accept()).ticketId!
+  h.engine.assignmentStarted(ticketId, h.repo.tickets.get(ticketId)!.assignments[0]!.id)
+  h.engine.report(ticketId, { state: 'blocked', summary: 'which year?', question: '写 2025 还是 2026？' })
+  assert.deepEqual(ticketStage(h.repo.tickets.get(ticketId)!), { stage: 'person', action: 'answer' })
+
+  h.engine.answer(ticketId, '写 2026。')
+  const ticket = h.repo.tickets.get(ticketId)!
+  const answer = ticket.inputs.find(input => input.kind === 'answer')
+  assert.ok(answer, 'the answer is a durable Input')
+  assert.equal(answer.human, true)
+  assert.ok(ticket.undelivered.includes(answer.id), 'it is waiting for the worker')
+  assert.equal(waitsForPerson(ticket), false, 'a human answer is not held behind the blocked handoff')
+  assert.equal(ticketStage(ticket).stage, 'working')
+  assert.ok(h.replies.some(reply => reply.kind === 'answer' && reply.text === '写 2026。'), 'the answer is queued for the conversation')
 })
 
 test('a Mandate the Policy no longer holds keeps the Ticket ended and gives the message back to Eval', () => {

@@ -1,8 +1,8 @@
 /** 研判（Eval）：每一次决定、它的理由、命中的规则。观察模式的「本该接单」也记录在这里。 */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, useQuery } from '../api.ts'
 import type { PageProps } from '../page.ts'
-import { Btn, Card, CardHead, Chip, Empty, Icon, Segmented, clockTime, decisionLabel, fullTime, reasonZh, strengthLabel } from '../ui.tsx'
+import { Btn, Card, CardHead, Chip, Empty, Icon, LoadError, Segmented, clockTime, fullTime, useDomain } from '../ui.tsx'
 import type { DecisionRow } from '../types.ts'
 import { useLocale } from '../locale.tsx'
 
@@ -11,8 +11,11 @@ const kindTone = (kind: string): 'teal' | 'orange' | 'amber' | 'red' | 'line' =>
 
 export function EvalPage({ go, notify }: PageProps) {
   const { t } = useLocale()
+  const domain = useDomain()
   const [filter, setFilter] = useState<'all' | 'accept' | 'ignore' | 'stop' | 'unavailable'>('all')
-  const decisions = useQuery(() => api.decisions(filter), [filter], 4_000)
+  const [limit, setLimit] = useState(100)
+  const decisions = useQuery(() => api.decisions(filter, limit), [filter, limit], 4_000)
+  useEffect(() => { setLimit(100) }, [filter])
 
   const dismiss = async (decision: DecisionRow) => {
     try {
@@ -45,8 +48,8 @@ export function EvalPage({ go, notify }: PageProps) {
           }
         />
         <div className="card-body tight scroll-x">
-          {!decisions.data?.items.length ? <Empty title={t('ev.empty')} hint={t('ev.empty.hint')} /> : (
-            <table className="rows">
+          {decisions.error ? <LoadError message={decisions.error} onRetry={decisions.reload} /> : !decisions.data?.items.length ? <Empty title={t('ev.empty')} hint={t('ev.empty.hint')} /> : (
+            <table className="rows responsive">
               <thead>
                 <tr>
                   <th style={{ width: 74 }}>{t('ev.col.time')}</th>
@@ -62,30 +65,31 @@ export function EvalPage({ go, notify }: PageProps) {
               <tbody>
                 {decisions.data.items.map(decision => (
                   <tr key={decision.id}>
-                    <td className="faint num nowrap" title={fullTime(decision.at)}>{clockTime(decision.at)}</td>
-                    <td>
-                      <Chip tone={kindTone(decision.kind)}>{decisionLabel[decision.kind]}</Chip>
+                    <td data-label={t('ev.col.time')} className="faint num nowrap" title={fullTime(decision.at)}>{clockTime(decision.at)}</td>
+                    <td data-label={t('ev.col.result')}>
+                      <Chip tone={kindTone(decision.kind)}>{domain.decisionLabel[decision.kind]}</Chip>
                       {decision.wouldAccept ? <div className="faint" style={{ fontSize: 10.5, marginTop: 3 }}>{t('ev.wouldAccept')}</div> : null}
                     </td>
-                    <td className="secondary">{strengthLabel(decision.strength)}</td>
-                    <td>
-                      <div className="truncate" style={{ maxWidth: 460 }}>{reasonZh(decision)}</div>
-                      <div className="faint mono" style={{ fontSize: 10.5 }}>
-                        {decision.reasonCodes.join(', ')}
+                    <td data-label={t('ev.col.strength')} className="secondary">{domain.strengthLabel(decision.strength)}</td>
+                    <td data-label={t('ev.col.reason')}>
+                      <div className="truncate" style={{ maxWidth: 460 }}>{domain.reasonText(decision)}</div>
+                      <div className="faint mono" style={{ fontSize: 10.5 }} title={decision.reasonCodes.join(', ')}>
+                        {decision.reasonCodes.filter(code => code !== 'said').join(', ')}
+                        {decision.reasonCodes.filter(code => code !== 'said').length && decision.triggerIds.length > 1 ? ' · ' : ''}
                         {decision.triggerIds.length > 1 ? t('ev.merged', { count: decision.triggerIds.length }) : ''}
                       </div>
                       {decision.wouldAccept?.title ? (
                         <div className="faint" style={{ fontSize: 10.5 }}>{t('ev.proposal', { title: decision.wouldAccept.title })}</div>
                       ) : null}
                     </td>
-                    <td className="secondary">{decision.rules.length ? decision.rules.join(t('list.separator')) : '—'}</td>
-                    <td>
+                    <td data-label={t('ev.col.rules')} className="secondary">{decision.rules.length ? decision.rules.join(t('list.separator')) : '—'}</td>
+                    <td data-label={t('ev.col.thread')}>
                       <button className="chip line" style={{ border: 0, cursor: 'pointer' }} onClick={() => go('trigger', decision.threadKey)}>
                         {decision.threadLabel}
                       </button>
                       <div className="faint mono" style={{ fontSize: 10.5 }}>{decision.threadKey}</div>
                     </td>
-                    <td>
+                    <td data-label={t('ev.col.ticket')}>
                       {decision.ticketId ? (
                         <button className="chip teal" style={{ border: 0, cursor: 'pointer' }} onClick={() => go('execution', decision.ticketId!)}>
                           {decision.ticketId.slice(0, 8)}
@@ -105,6 +109,12 @@ export function EvalPage({ go, notify }: PageProps) {
             </table>
           )}
         </div>
+        {decisions.data && decisions.data.total > decisions.data.items.length && limit < 1000 ? (
+          <div className="card-foot row spread">
+            <span>{t('list.showing', { shown: decisions.data.items.length, total: decisions.data.total })}</span>
+            <Btn size="sm" variant="ghost" onClick={() => setLimit(value => Math.min(1000, value + 100))}>{t('list.loadMore')}</Btn>
+          </div>
+        ) : null}
         <div className="card-foot">
           {t('ev.footnote')}
         </div>

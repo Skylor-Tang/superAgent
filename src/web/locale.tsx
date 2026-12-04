@@ -50,7 +50,6 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     window.localStorage.setItem(STORAGE_KEY, lang)
     document.documentElement.lang = lang
-    document.title = TABLES[lang]['app.title']
   }, [lang])
 
   const locale: Locale = {

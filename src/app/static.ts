@@ -3,6 +3,14 @@ import { createReadStream, existsSync, statSync } from 'node:fs'
 import { extname, join, normalize, resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
+const SECURITY_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'no-referrer',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+  'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+} as const
+
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -22,11 +30,12 @@ export function serveStatic(root: string, request: IncomingMessage, response: Se
   const inside = file.startsWith(resolve(root))
   const target = inside && existsSync(file) && statSync(file).isFile() ? file : join(root, 'index.html')
   if (!existsSync(target)) {
-    response.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' })
+    response.writeHead(503, { ...SECURITY_HEADERS, 'content-type': 'text/plain; charset=utf-8' })
     response.end('The panel is not built yet. Run `npm run web:build`, or `npm run web:dev` for the dev server.')
     return
   }
   response.writeHead(200, {
+    ...SECURITY_HEADERS,
     'content-type': TYPES[extname(target)] ?? 'application/octet-stream',
     'cache-control': target.endsWith('index.html') ? 'no-store' : 'public, max-age=300',
   })

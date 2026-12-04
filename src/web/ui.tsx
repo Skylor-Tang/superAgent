@@ -1,6 +1,6 @@
 /** Shared building blocks: one place for the panel's marks, controls and time formatting. */
 import { useEffect, useRef, type ReactNode } from 'react'
-import type { Vars } from './locale.tsx'
+import { useLocale, type Lang, type Vars } from './locale.tsx'
 import type { MessageKey } from './locales/zh.ts'
 import type { Stage, TicketRow } from './types.ts'
 
@@ -26,6 +26,7 @@ const PATHS: Record<string, string> = {
   alert: 'M12 3l9 16H3zM12 9v5M12 17h.01',
   clock: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l3 2',
   link: 'M10 13a5 5 0 007 0l2-2a5 5 0 00-7-7l-1 1M14 11a5 5 0 00-7 0l-2 2a5 5 0 007 7l1-1',
+  globe: 'M12 21a9 9 0 100-18 9 9 0 000 18zM3 12h18M12 3c2.4 2.6 3.6 5.6 3.6 9s-1.2 6.4-3.6 9m0-18c-2.4 2.6-3.6 5.6-3.6 9s1.2 6.4 3.6 9',
 }
 
 export function Icon({ name, size = 16, className }: { name: keyof typeof PATHS | string; size?: number; className?: string }) {
@@ -47,9 +48,9 @@ export function CardHead({ title, hint, right }: { title: ReactNode; hint?: Reac
   return (
     <header className="card-head">
       <h2>{title}</h2>
-      {hint ? <span className="hint">{hint}</span> : null}
+      {hint ? <span className="hint" title={typeof hint === 'string' ? hint : undefined}>{hint}</span> : null}
       <span className="spacer" />
-      {right}
+      {right ? <div className="card-head-right">{right}</div> : null}
     </header>
   )
 }
@@ -58,115 +59,168 @@ export function Empty({ title, hint }: { title: string; hint?: string }) {
   return <div className="empty"><strong>{title}</strong>{hint}</div>
 }
 
+/** A failed read is recoverable in place: name the failure and offer the one action that helps. */
+export function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  const { t } = useLocale()
+  return (
+    <div className="empty">
+      <strong>{t('loadFailed')}</strong>
+      <div style={{ margin: '4px 0 10px' }}>{message}</div>
+      <Btn size="sm" onClick={onRetry}>{t('retry')}</Btn>
+    </div>
+  )
+}
+
 export function SectionTitle({ children, hint }: { children: ReactNode; hint?: ReactNode }) {
   return <div className="section-title"><h3>{children}</h3>{hint ? <span className="hint">{hint}</span> : null}</div>
 }
 
 /* ---------------------------------------------------------------- 文案 */
 
-const STAGE_LABEL: Record<Stage['stage'], string> = { person: '待人工', working: '运行中', idle: '等待触发', ended: '已结束' }
-const ACTION_LABEL: Record<string, string> = {
-  answer: '等待回答', review: '等待验收', delivery: '投递失败', blocked: '受阻', failed: '失败', queued: '排队中',
+/*
+ * The domain glossary: stages, decisions, reasons and event kinds are the system's own concepts, not page copy. Keeping
+ * both languages here means an English reader sees "Accepted" and "Awaiting review", not a Chinese island in the page.
+ */
+type DomainTerms = {
+  stage: Record<Stage['stage'], string>
+  action: Record<string, string>
+  decision: Record<string, string>
+  strength: Record<string, string>
+  via: Record<string, string>
+  outcome: Record<string, string>
+  report: Record<string, string>
+  input: Record<string, string>
+  admission: Record<string, string>
+  event: Record<string, string>
+  reason: Record<string, string>
 }
 
-export function stageLabel(stage: Stage): string {
-  if (stage.stage === 'person' && stage.action) return ACTION_LABEL[stage.action] ?? STAGE_LABEL.person
-  return STAGE_LABEL[stage.stage]
+const DOMAIN: Record<Lang, DomainTerms> = {
+  zh: {
+    stage: { person: '待人工', working: '运行中', idle: '等待触发', ended: '已结束' },
+    action: { answer: '等待回答', review: '等待验收', delivery: '投递失败', blocked: '受阻', failed: '失败', queued: '排队中' },
+    decision: { accept: '接单', ignore: '忽略', stop: '停止', unavailable: '未完成' },
+    strength: { explicit: '明确', inferred: '推断' },
+    via: { addressed: '名单内点名', followup: '线程追问', admission: '准入表', bot: '机器人' },
+    outcome: { completed: '已完成', merged: '已合并', closed: '已关闭', dropped: '无需处理', stopped: '人工停止' },
+    report: { progress: '进展', waiting: '等待触发', ready: '就绪', blocked: '受阻', failed: '失败', dropped: '无需处理' },
+    input: { trigger: '触发', 'policy-changed': '策略变更', resumed: '恢复', text: '文本', note: '备注', answer: '回答' },
+    admission: { explicit: '明确请求', inferred: '推断候选', ignore: '忽略' },
+    event: {
+      'trigger.received': '收到触发', 'eval.started': '开始研判', 'decision.recorded': '记录决定',
+      'ticket.created': '创建工单', 'ticket.resumed': '恢复工单', 'ticket.ended': '结束工单',
+      'assignment.started': '启动派工', 'assignment.ended': '结束派工', 'thread.subscribed': '订阅线程',
+      'thread.unsubscribed': '取消订阅', 'trigger.requeued': '重新排队', 'policy.changed': '策略变更',
+    },
+    reason: {
+      timeout: '研判超时', policyChanged: '研判期间策略已变更', noAdmissible: '没有可受理的触发',
+      startedTicket: '这个触发已经开过工单', acceptedBefore: '该触发此前已被受理', routed: '已转交给工单',
+      explicitRouted: '名单内明确请求，已由主会话转发', humanStop: '有人要求停止', forwarded: '已转交给该线程上工单的 worker',
+      senderNotMember: '发送者不在该来源的名单内', retried: '由人重试', hostRestarted: '服务重启',
+      stopUnknown: '停止目标不存在或已结束', stopNotExplicit: '停止需要名单内的人明确提出',
+      directionUnsettled: '实现意图或目标方向尚未确定，或仍需产品决策', noRuleMatched: '没有命中任何已启用的规则',
+      ignoredFromCard: '据卡片直接忽略，未做规则研判', observed: '观察模式：本该接单',
+      notHuman: '机器事件来自未登记的机器人，或该范围不接收全部消息', admissionIgnored: '准入表忽略这条消息',
+      noMention: '既没有点名智能体，所在范围也不接收全部消息', unknownSource: '来源未配置', sourceOff: '来源已停用',
+      sourceInvalid: '来源配置无效', noSuchRoom: '房间不存在', noSuchThread: '线程不存在', ownMessage: '来源丢弃了智能体自己的消息',
+    },
+  },
+  en: {
+    stage: { person: 'Needs a person', working: 'Running', idle: 'Waiting for a trigger', ended: 'Ended' },
+    action: { answer: 'Waiting for an answer', review: 'Awaiting review', delivery: 'Delivery failed', blocked: 'Blocked', failed: 'Failed', queued: 'Queued' },
+    decision: { accept: 'Accepted', ignore: 'Ignored', stop: 'Stopped', unavailable: 'Unavailable' },
+    strength: { explicit: 'Explicit', inferred: 'Inferred' },
+    via: { addressed: 'Named in list', followup: 'Thread follow-up', admission: 'Admission table', bot: 'Bot' },
+    outcome: { completed: 'Completed', merged: 'Merged', closed: 'Closed', dropped: 'Nothing to do', stopped: 'Stopped by a person' },
+    report: { progress: 'Progress', waiting: 'Waiting', ready: 'Ready', blocked: 'Blocked', failed: 'Failed', dropped: 'Nothing to do' },
+    input: { trigger: 'Trigger', 'policy-changed': 'Policy change', resumed: 'Resumed', text: 'Text', note: 'Note', answer: 'Answer' },
+    admission: { explicit: 'Explicit request', inferred: 'Inferred candidate', ignore: 'Ignore' },
+    event: {
+      'trigger.received': 'Trigger received', 'eval.started': 'Judging started', 'decision.recorded': 'Decision recorded',
+      'ticket.created': 'Ticket created', 'ticket.resumed': 'Ticket resumed', 'ticket.ended': 'Ticket ended',
+      'assignment.started': 'Assignment started', 'assignment.ended': 'Assignment ended', 'thread.subscribed': 'Thread subscribed',
+      'thread.unsubscribed': 'Thread unsubscribed', 'trigger.requeued': 'Trigger requeued', 'policy.changed': 'Policy changed',
+    },
+    reason: {
+      timeout: 'Judging timed out', policyChanged: 'Policy changed while judging', noAdmissible: 'No admissible trigger',
+      startedTicket: 'This trigger already started a ticket', acceptedBefore: 'This trigger was accepted before', routed: 'Routed to a ticket',
+      explicitRouted: 'An explicit request from the list, forwarded by the main session', humanStop: 'A person asked to stop',
+      forwarded: 'Forwarded to the ticket worker on this thread', senderNotMember: 'The sender is not on this source list',
+      retried: 'Retried by a person', hostRestarted: 'The service restarted', stopUnknown: 'The stop target is gone or already ended',
+      stopNotExplicit: 'Stopping needs an explicit request from a listed person',
+      directionUnsettled: 'The implementation intent or target is not settled, or still needs a product decision',
+      noRuleMatched: 'No enabled rule matched', ignoredFromCard: 'Ignored from the card without a rule assessment',
+      observed: 'Observed: would have accepted', notHuman: 'A machine event from an unlisted bot, or a scope that does not read everything',
+      admissionIgnored: 'The admission table ignores this message', noMention: 'It neither names the agent nor sits in a scope that reads everything',
+      unknownSource: 'The source is not configured', sourceOff: 'The source is off', sourceInvalid: 'The source configuration is invalid',
+      noSuchRoom: 'The room does not exist', noSuchThread: 'The thread does not exist', ownMessage: "The source dropped the agent's own message",
+    },
+  },
+}
+
+export interface Domain {
+  stageLabel(stage: Stage): string
+  decisionLabel: Record<string, string>
+  strengthLabel: (strength: string) => string
+  viaLabel: Record<string, string>
+  outcomeLabel: Record<string, string>
+  reportLabel: Record<string, string>
+  inputLabel: (kind: string) => string
+  eventLabel: Record<string, string>
+  admissionLabel: Record<string, string>
+  reasonText(row: { reasonCodes: string[]; reason: string }): string
+}
+
+/** Domain words for the current interface language. Components call this once; plain data stays plain. */
+export function useDomain(): Domain {
+  const { lang } = useLocale()
+  const terms = DOMAIN[lang]
+  const punct = lang === 'zh' ? { join: '；', open: '（', close: '）' } : { join: '; ', open: ' (', close: ')' }
+  const text = (row: { reasonCodes: string[]; reason: string }): string => {
+    // The built-in judge writes prose, not a code. It is deliberately the only free-text producer; word its fixed
+    // sentence in English too instead of leaving Chinese copy in an English panel.
+    if (lang === 'en' && row.reason.startsWith('启发式判定：')) {
+      const implementation = row.reason.includes('存在实现意图') ? 'implementation intent found' : 'no implementation intent'
+      const target = row.reason.includes('目标明确') ? 'target is specified'
+        : row.reason.includes('可依既有标准恢复') ? 'target is recoverable from existing standards' : 'target is undetermined'
+      return `Heuristic: ${implementation}; ${target}${row.reason.includes('需要设计决策') ? '; design decision required' : ''}`
+    }
+    if (!row.reasonCodes.length || row.reasonCodes.every(code => code === 'said')) return row.reason
+    const parts = row.reasonCodes.flatMap(code => {
+      if (code === 'said') return [row.reason]
+      const base = terms.reason[code]
+      if (!base) return []
+      if (code === 'observed') {
+        const detail = row.reason.match(/[（(]([^）)]+)[）)]\s*$/)?.[1]
+        return [detail ? `${base}${punct.open}${detail}${punct.close}` : base]
+      }
+      if (code === 'startedTicket' || code === 'routed') {
+        const ticket = row.reason.match(/ticket\s+(\S+)/i)?.[1]
+        return [ticket ? `${base} ${ticket.slice(0, 8)}` : base]
+      }
+      return [base]
+    })
+    return parts.length ? parts.join(punct.join) : row.reason
+  }
+  const stageLabel = (stage: Stage): string =>
+    stage.stage === 'person' && stage.action ? terms.action[stage.action] ?? terms.stage.person : terms.stage[stage.stage]
+  return {
+    stageLabel,
+    decisionLabel: terms.decision,
+    strengthLabel: strength => terms.strength[strength] ?? strength,
+    viaLabel: terms.via,
+    outcomeLabel: terms.outcome,
+    reportLabel: terms.report,
+    inputLabel: kind => terms.input[kind] ?? kind,
+    eventLabel: terms.event,
+    admissionLabel: terms.admission,
+    reasonText: text,
+  }
 }
 
 export function stageTone(stage: Stage): 'person' | 'working' | 'idle' | 'ended' {
   return stage.stage
 }
-
-export const decisionLabel: Record<string, string> = { accept: '接单', ignore: '忽略', stop: '停止', unavailable: '未完成' }
-
-/** The system's own narration, one line per event kind. Domain vocabulary, like the labels above. */
-/** What kind of thing reached a Ticket, in its own words. */
-export const inputLabel = (kind: string): string => ({
-  trigger: '触发', 'policy-changed': '策略变更', resumed: '恢复', text: '文本', note: '备注',
-}[kind] ?? kind)
-
-export const eventLabel: Record<string, string> = {
-  'trigger.received': '收到触发',
-  'eval.started': '开始研判',
-  'decision.recorded': '记录决定',
-  'ticket.created': '创建工单',
-  'ticket.resumed': '恢复工单',
-  'ticket.ended': '结束工单',
-  'assignment.started': '启动派工',
-  'assignment.ended': '结束派工',
-  'thread.subscribed': '订阅线程',
-  'thread.unsubscribed': '取消订阅',
-  'trigger.requeued': '重新排队',
-  'policy.changed': '策略变更',
-}
-export const reportLabel: Record<string, string> = {
-  progress: '进展', waiting: '等待触发', ready: '就绪', blocked: '受阻', failed: '失败', dropped: '无需处理',
-}
-export const outcomeLabel: Record<string, string> = {
-  completed: '已完成', merged: '已合并', closed: '已关闭', dropped: '无需处理', stopped: '人工停止',
-}
-/**
- * Reasons are stored as codes so agents, the panel and tests agree on what happened. This map is the panel's wording of
- * them; the server's English text is for prompts and logs, and stands in for a code this map does not know yet.
- */
-const REASON_ZH: Record<string, string> = {
-  timeout: '研判超时',
-  policyChanged: '研判期间策略已变更',
-  noAdmissible: '没有可受理的触发',
-  startedTicket: '这个触发已经开过工单',
-  acceptedBefore: '该触发此前已被受理',
-  routed: '已转交给工单',
-  explicitRouted: '名单内明确请求，已由主会话转发',
-  humanStop: '有人要求停止',
-  forwarded: '已转交给该线程上工单的 worker',
-  senderNotMember: '发送者不在该来源的名单内',
-  retried: '由人重试',
-  hostRestarted: '服务重启',
-  stopUnknown: '停止目标不存在或已结束',
-  stopNotExplicit: '停止需要名单内的人明确提出',
-  directionUnsettled: '实现意图或目标方向尚未确定，或仍需产品决策',
-  noRuleMatched: '没有命中任何已启用的规则',
-  ignoredFromCard: '据卡片直接忽略，未做规则研判',
-  observed: '观察模式：本该接单',
-  notHuman: '机器事件来自未登记的机器人，或该范围不接收全部消息',
-  admissionIgnored: '准入表忽略这条消息',
-  noMention: '既没有点名智能体，所在范围也不接收全部消息',
-  unknownSource: '来源未配置',
-  sourceOff: '来源已停用',
-  sourceInvalid: '来源配置无效',
-  noSuchRoom: '房间不存在',
-  noSuchThread: '线程不存在',
-  ownMessage: '来源丢弃了智能体自己的消息',
-}
-
-/** The panel's wording of a Decision's reasons, by code, falling back to the recorded text. */
-export function reasonZh(row: { reasonCodes: string[]; reason: string }): string {
-  if (!row.reasonCodes.length || row.reasonCodes.every(code => code === 'said')) return row.reason
-  const parts = row.reasonCodes.flatMap(code => {
-    if (code === 'said') return [row.reason]
-    const base = REASON_ZH[code]
-    if (!base) return []
-    if (code === 'observed') {
-      const detail = row.reason.match(/[（(]([^）)]+)[）)]\s*$/)?.[1]
-      return [detail ? `${base}（${detail}）` : base]
-    }
-    if (code === 'startedTicket' || code === 'routed') {
-      const ticket = row.reason.match(/ticket\s+(\S+)/i)?.[1]
-      return [ticket ? `${base} ${ticket.slice(0, 8)}` : base]
-    }
-    return [base]
-  })
-  return parts.length ? parts.join('；') : row.reason
-}
-
-export const viaLabel: Record<string, string> = {
-  addressed: '名单内点名', followup: '线程追问', admission: '准入表', bot: '机器人',
-}
-export const strengthLabel = (strength: string): string => strength === 'explicit' ? '明确' : '推断'
-
-/** What an admission-table cell grants, in the table's own words. */
-export const admissionZh: Record<string, string> = { explicit: '明确请求', inferred: '推断候选', ignore: '忽略' }
 
 /* ---------------------------------------------------------------- 状态显示 */
 
@@ -175,6 +229,7 @@ export function Dot({ tone }: { tone: string }) {
 }
 
 export function StageCell({ ticket }: { ticket: Pick<TicketRow, 'stage'> }) {
+  const { stageLabel } = useDomain()
   return (
     <span className={`stage ${stageTone(ticket.stage)}`}>
       <Dot tone={stageTone(ticket.stage)} />
@@ -274,25 +329,48 @@ export function Metric({ k, v, f, tone, active, onClick }: {
 export function Confirm({ open, title, body, confirmLabel, onConfirm, onCancel, danger }: {
   open: boolean; title: string; body: string; confirmLabel: string; onConfirm: () => void; onCancel: () => void; danger?: boolean
 }) {
+  const { t } = useLocale()
+  const cancelRef = useRef(onCancel)
+  cancelRef.current = onCancel
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onCancel() }
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+    const node = ref.current
+    const focusables = (): HTMLElement[] => node
+      ? Array.from(node.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')).filter(item => !item.hasAttribute('disabled'))
+      : []
+    focusables()[0]?.focus()
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); cancelRef.current(); return }
+      if (event.key !== 'Tab') return
+      const items = focusables()
+      if (!items.length) { event.preventDefault(); return }
+      const first = items[0]!
+      const last = items.at(-1)!
+      if (!node?.contains(document.activeElement)) { event.preventDefault(); (event.shiftKey ? last : first).focus(); return }
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+    }
     // A click outside closes it, without turning the backdrop into a control: what is under it is not one either.
-    const onDown = (event: MouseEvent) => { if (ref.current && !ref.current.contains(event.target as Node)) onCancel() }
+    const onDown = (event: MouseEvent) => { if (node && !node.contains(event.target as Node)) cancelRef.current() }
     window.addEventListener('keydown', onKey)
     window.addEventListener('mousedown', onDown)
-    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('mousedown', onDown) }
-  }, [open, onCancel])
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('mousedown', onDown)
+      previous?.focus()
+    }
+  }, [open])
   if (!open) return null
   return (
     <>
       <div className="scrim" aria-hidden="true" />
-      <div className="dialog" role="dialog" aria-modal="true" aria-label={title} ref={ref}>
+      <div className="dialog" role="dialog" aria-modal="true" aria-label={title} ref={ref} tabIndex={-1}>
         <h3>{title}</h3>
         <p>{body}</p>
         <div className="row">
-          <Btn onClick={onCancel}>取消</Btn>
+          <Btn onClick={onCancel}>{t('common.cancel')}</Btn>
           <Btn variant={danger ? 'danger' : 'primary'} onClick={onConfirm}>{confirmLabel}</Btn>
         </div>
       </div>
@@ -304,28 +382,52 @@ export function Confirm({ open, title, body, confirmLabel, onConfirm, onCancel, 
 export function Drawer({ open, title, sub, onClose, actions, children }: {
   open: boolean; title: ReactNode; sub?: ReactNode; onClose: () => void; actions?: ReactNode; children: ReactNode
 }) {
+  const { t } = useLocale()
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
-    const onDown = (event: MouseEvent) => { if (ref.current && !ref.current.contains(event.target as Node)) onClose() }
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+    const node = ref.current
+    const focusables = (): HTMLElement[] => node
+      ? Array.from(node.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')).filter(item => !item.hasAttribute('disabled'))
+      : []
+    const initial = focusables()[0]
+    if (initial) initial.focus()
+    else node?.focus()
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); closeRef.current(); return }
+      if (event.key !== 'Tab') return
+      const items = focusables()
+      if (!items.length) { event.preventDefault(); return }
+      const first = items[0]!
+      const last = items.at(-1)!
+      if (!node?.contains(document.activeElement)) { event.preventDefault(); (event.shiftKey ? last : first).focus(); return }
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+    }
+    const onDown = (event: MouseEvent) => { if (node && !node.contains(event.target as Node)) closeRef.current() }
     window.addEventListener('keydown', onKey)
     window.addEventListener('mousedown', onDown)
-    ref.current?.focus()
-    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('mousedown', onDown) }
-  }, [open, onClose])
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('mousedown', onDown)
+      previous?.focus()
+    }
+  }, [open])
   if (!open) return null
   return (
     <>
       <div className="scrim" aria-hidden="true" />
-      <aside className="drawer" role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : '详情'} tabIndex={-1} ref={ref}>
+      <aside className="drawer" role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : t('common.details')} tabIndex={-1} ref={ref}>
         <header className="drawer-head">
           <div style={{ flex: 1, minWidth: 0 }}>
             <h2>{title}</h2>
             {sub ? <div className="sub">{sub}</div> : null}
           </div>
           {actions ? <div className="drawer-actions">{actions}</div> : null}
-          <Btn variant="ghost" size="sm" onClick={onClose} title="关闭"><Icon name="close" size={14} /></Btn>
+          <Btn variant="ghost" size="sm" onClick={onClose} title={t('common.close')} aria-label={t('common.close')}><Icon name="close" size={14} /></Btn>
         </header>
         <div className="drawer-body">{children}</div>
       </aside>
@@ -340,7 +442,7 @@ export function Bars({ rows }: { rows: { label: string; value: number; tone?: st
     <div className="bars">
       {rows.map(row => (
         <div className="bar-row" key={row.label}>
-          <span className="muted truncate">{row.label}</span>
+          <span className="muted truncate" title={row.label}>{row.label}</span>
           <span className="bar-track"><span className={`bar-fill ${row.tone ?? ''}`} style={{ width: `${Math.round((row.value / max) * 100)}%` }} /></span>
           <span className="num" style={{ textAlign: 'right' }}>{row.value}</span>
         </div>

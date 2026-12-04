@@ -13,7 +13,7 @@ import { key } from './ids.ts'
 const sameChannel = (a: ChannelRef, b: ChannelRef): boolean => JSON.stringify(a) === JSON.stringify(b)
 /** Whether an Input is a message no person wrote, such as CI's, a bot's or the main Session's note. */
 export const automatic = (input: TicketInput | undefined): boolean =>
-  input?.kind === 'note' || (input?.kind === 'trigger' && !input.human)
+  input?.kind === 'note' || input?.kind === 'text' || (input?.kind === 'trigger' && !input.human)
 
 /**
  * Whether the worker read a Trigger Input before `until`. Its Session took the message into a step before then; one
@@ -430,6 +430,21 @@ export class Tickets extends EnginePart {
   private endAssignment(ticket: Ticket, assignment: Assignment, reason: string): void {
     assignment.state = 'ended'; assignment.endedAt = this.now(); assignment.endedReason = reason
     this.emit('assignment.ended', { ticketId: ticket.id, assignmentId: assignment.id, reason })
+  }
+
+  /**
+   * A person's answer to the worker's open question. It is a human Input, not a context note: it lifts the blocked
+   * handoff and is delivered to the running worker.
+   * @throws UserError when the Ticket is unknown or has ended.
+   */
+  answer(ticketId: string, text: string): Ticket {
+    const ticket = this.require(ticketId)
+    if (!liveTicket(ticket)) throw new UserError('ticketEnded')
+    const at = this.now()
+    if (ticket.attention) this.replies.withdrawAttention(ticket.attention.id)
+    delete ticket.attention
+    this.addInput(ticket, { id: key('input', ticketId, 'answer', at, text), kind: 'answer', text, at, human: true })
+    return this.require(ticketId)
   }
 
   /**

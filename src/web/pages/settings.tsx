@@ -7,11 +7,12 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, useQuery } from '../api.ts'
 import type { PageProps } from '../page.ts'
 import { useLocale } from '../locale.tsx'
-import { Btn, Card, CardHead, Chip, Empty, Icon, Segmented, admissionZh, ago, fullTime } from '../ui.tsx'
+import { useDirtyDraft } from '../dirty.ts'
+import { Btn, Card, CardHead, Chip, Empty, Icon, LoadError, Segmented, useDomain, ago, fullTime } from '../ui.tsx'
 import type { FieldSpec, LlmEndpointView, SecretView, SettingsView } from '../types.ts'
 import type { MessageKey } from '../locales/zh.ts'
 
-type Group = 'policy' | 'eval' | 'executor' | 'sources' | 'llm' | 'history'
+type Group = 'policy' | 'eval' | 'executor' | 'sources' | 'llm' | 'history' | 'health'
 
 /** The sections, in the order a person sets the system up: what may be done, how it is judged, and by which model. */
 const GROUPS: { value: Group; label: MessageKey; hint: MessageKey }[] = [
@@ -21,11 +22,24 @@ const GROUPS: { value: Group; label: MessageKey; hint: MessageKey }[] = [
   { value: 'llm', label: 'st.group.llm', hint: 'st.group.llm.hint' },
   { value: 'sources', label: 'st.group.sources', hint: 'st.group.sources.hint' },
   { value: 'history', label: 'st.group.history', hint: 'st.group.history.hint' },
+  { value: 'health', label: 'st.group.health', hint: 'st.group.health.hint' },
 ]
 
-export function SettingsPage({ notify }: PageProps) {
+export function SettingsPage({ notify, state, param, go }: PageProps) {
   const { t } = useLocale()
-  const [group, setGroup] = useState<Group>('policy')
+  const sourceFocus = param?.startsWith('sources:') ? param.slice('sources:'.length) : undefined
+  const groupOf = (value: string | undefined): Group | undefined => value === 'sources' || sourceFocus ? 'sources'
+    : GROUPS.find(item => item.value === value)?.value
+  const [group, setGroup] = useState<Group>(() => groupOf(param) ?? 'policy')
+  useEffect(() => {
+    const next = groupOf(param)
+    if (next) setGroup(next)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [param])
+  const choose = (value: Group): void => {
+    setGroup(value)
+    window.location.hash = `#/settings/${value}`
+  }
   const view = useQuery(() => api.settings(), [], 0)
   const data = view.data
 
@@ -37,7 +51,7 @@ export function SettingsPage({ notify }: PageProps) {
           <div className="card-body tight">
             <div className="list">
               {GROUPS.map(item => (
-                <button key={item.value} className={`list-row ${group === item.value ? 'selected' : ''}`} onClick={() => setGroup(item.value)}>
+                <button key={item.value} className={`list-row ${group === item.value ? 'selected' : ''}`} onClick={() => choose(item.value)}>
                   <span className="grow">
                     <span className="title">{t(item.label)}</span>
                     <span className="sub">{t(item.hint)}</span>
@@ -55,13 +69,19 @@ export function SettingsPage({ notify }: PageProps) {
         </Card>
 
         <div>
-          {!data ? <Card><div className="loading">{t('st.loading')}</div></Card> : null}
-          {data && group === 'policy' ? <PolicyForm data={data} notify={notify} reload={view.reload} /> : null}
-          {data && group === 'eval' ? <EvalForm data={data} notify={notify} reload={view.reload} /> : null}
-          {data && group === 'executor' ? <ExecutorForm data={data} notify={notify} reload={view.reload} /> : null}
-          {data && group === 'llm' ? <LlmForm data={data} notify={notify} reload={view.reload} /> : null}
-          {data && group === 'sources' ? <SourcesForm data={data} notify={notify} reload={view.reload} /> : null}
-          {data && group === 'history' ? <History /> : null}
+          {!data ? <Card>{view.error ? <LoadError message={view.error} onRetry={view.reload} /> : <div className="loading">{t('st.loading')}</div>}</Card> : null}
+          {data ? (
+            <>
+              {/* Keep every group mounted: switching sections must not throw away an unsaved draft. */}
+              <div hidden={group !== 'policy'}><PolicyForm data={data} notify={notify} reload={view.reload} /></div>
+              <div hidden={group !== 'eval'}><EvalForm data={data} notify={notify} reload={view.reload} /></div>
+              <div hidden={group !== 'executor'}><ExecutorForm data={data} notify={notify} reload={view.reload} /></div>
+              <div hidden={group !== 'llm'}><LlmForm data={data} notify={notify} reload={view.reload} /></div>
+              <div hidden={group !== 'sources'}><SourcesForm data={data} notify={notify} reload={view.reload} focus={sourceFocus} /></div>
+              <div hidden={group !== 'history'}><History /></div>
+              <div hidden={group !== 'health'}><HealthPanel state={state} go={go} /></div>
+            </>
+          ) : null}
         </div>
       </div>
     </>
@@ -74,6 +94,13 @@ function SaveBar({ dirty, note, onSave, onReset, busy }: {
   dirty: boolean; note: string; onSave: () => void; onReset: () => void; busy?: boolean
 }) {
   const { t } = useLocale()
+  useDirtyDraft(dirty)
+  useEffect(() => {
+    if (!dirty) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
   if (!dirty) return null
   return (
     <div className="savebar">
@@ -84,27 +111,35 @@ function SaveBar({ dirty, note, onSave, onReset, busy }: {
   )
 }
 
-const useSaver = (block: string, revision: number, notify: (text: string, error?: boolean) => void, reload: () => void) => {
+const useSaver = (block: string, revision: number, notify: (text: string, error?: boolean) => void, reload: () => void, afterSave?: () => void) => {
   const { t } = useLocale()
-  return async (value: unknown) => {
+  const [busy, setBusy] = useState(false)
+  const save = async (value: unknown): Promise<void> => {
+    if (busy) return
+    setBusy(true)
     try {
       const result = await api.saveSettings(block, value, revision)
       notify(t('st.saved', { revision: result.revision, policy: result.policyVersion.slice(0, 8) }))
       reload()
+      afterSave?.()
     } catch (error) {
       notify(error instanceof Error ? error.message : t('st.saveFailed'), true)
+    } finally {
+      setBusy(false)
     }
   }
-  }
+  return { save, busy }
+}
 
 /* ---------------------------------------------------------------- 规则与策略 */
 
 function PolicyForm({ data, notify, reload }: { data: SettingsView; notify: (text: string, error?: boolean) => void; reload: () => void }) {
   const { t, pick } = useLocale()
+  const domain = useDomain()
   const [value, setValue] = useState(() => structuredClone(data.settings.policy))
   const [sourceId, setSourceId] = useState(data.sources[0]?.id ?? '')
   const revision = data.revision
-  const save = useSaver('policy', revision, notify, reload)
+  const { save, busy } = useSaver('policy', revision, notify, reload)
   const dirty = JSON.stringify(value) !== JSON.stringify(data.settings.policy)
   const part = value.sources[sourceId] ?? { allowed: [], bots: [], admission: {} }
 
@@ -150,10 +185,15 @@ function PolicyForm({ data, notify, reload }: { data: SettingsView; notify: (tex
           ))}
         </div>
         <div className="row">
-          <Btn size="sm" onClick={() => setValue({
-            ...value,
-            rules: [...value.rules, { id: `rule-${value.rules.length + 1}`, name: t('st.rule.new'), enabled: true, instruction: t('st.rule.newInstruction') }],
-          })}><Icon name="check" size={12} />{t('st.rule.add')}</Btn>
+          <Btn size="sm" onClick={() => {
+            const used = new Set(value.rules.map(rule => rule.id))
+            let index = value.rules.length + 1
+            while (used.has(`rule-${index}`)) index++
+            setValue({
+              ...value,
+              rules: [...value.rules, { id: `rule-${index}`, name: t('st.rule.new'), enabled: true, instruction: t('st.rule.newInstruction') }],
+            })
+          }}><Icon name="check" size={12} />{t('st.rule.add')}</Btn>
         </div>
 
         <div className="sep" />
@@ -166,7 +206,7 @@ function PolicyForm({ data, notify, reload }: { data: SettingsView; notify: (tex
           />
         </div>
         {!sourceId ? <Empty title={t('st.empty.sources')} /> : (
-          <div className="grid cols-2">
+          <div className="stack">
             <div className="stack tight">
               <div className="section-title"><h3>{t('st.allow.who')}</h3></div>
               {part.allowed.map((entry, index) => (
@@ -206,7 +246,7 @@ function PolicyForm({ data, notify, reload }: { data: SettingsView; notify: (tex
                             aria-label={`${row} ${cell}`}
                           >
                             {(cell === 'unlistedAddressed' ? ['explicit', 'inferred', 'ignore'] : ['inferred', 'ignore']).map(option => (
-                              <option key={option} value={option}>{admissionZh[option] ?? option}</option>
+                              <option key={option} value={option}>{domain.admissionLabel[option] ?? option}</option>
                             ))}
                           </select>
                         </td>
@@ -243,7 +283,7 @@ function PolicyForm({ data, notify, reload }: { data: SettingsView; notify: (tex
           <Btn size="sm" onClick={() => setPart({ bots: [...part.bots ?? [], { id: '', name: '' }] })}>{t('st.bots.add')}</Btn>
         </div>
       </div>
-      <SaveBar dirty={dirty} note={t('st.save.policy.note')} busy={false}
+      <SaveBar dirty={dirty} note={t('st.save.policy.note')} busy={busy}
         onReset={() => setValue(structuredClone(data.settings.policy))} onSave={() => void save(value)} />
     </Card>
   )
@@ -263,7 +303,7 @@ const rowsOf = (data: SettingsView, sourceId: string): string[] => {
 function EvalForm({ data, notify, reload }: { data: SettingsView; notify: (text: string, error?: boolean) => void; reload: () => void }) {
   const { t } = useLocale()
   const [value, setValue] = useState(() => structuredClone(data.settings.eval))
-  const save = useSaver('eval', data.revision, notify, reload)
+  const { save, busy } = useSaver('eval', data.revision, notify, reload)
   const dirty = JSON.stringify(value) !== JSON.stringify(data.settings.eval)
   return (
     <Card>
@@ -296,7 +336,7 @@ function EvalForm({ data, notify, reload }: { data: SettingsView; notify: (text:
           {t('st.eval.explicit')}
         </div>
       </div>
-      <SaveBar dirty={dirty} note={t('st.save.eval.note')} busy={false}
+      <SaveBar dirty={dirty} note={t('st.save.eval.note')} busy={busy}
         onReset={() => setValue(structuredClone(data.settings.eval))} onSave={() => void save(value)} />
     </Card>
   )
@@ -307,7 +347,7 @@ function EvalForm({ data, notify, reload }: { data: SettingsView; notify: (text:
 function ExecutorForm({ data, notify, reload }: { data: SettingsView; notify: (text: string, error?: boolean) => void; reload: () => void }) {
   const { t } = useLocale()
   const [value, setValue] = useState(() => structuredClone(data.settings.executor))
-  const save = useSaver('executor', data.revision, notify, reload)
+  const { save, busy } = useSaver('executor', data.revision, notify, reload)
   const dirty = JSON.stringify(value) !== JSON.stringify(data.settings.executor)
   return (
     <Card>
@@ -346,7 +386,7 @@ function ExecutorForm({ data, notify, reload }: { data: SettingsView; notify: (t
           
         </div>
       </div>
-      <SaveBar dirty={dirty} note={t('st.save.ex.note')} busy={false}
+      <SaveBar dirty={dirty} note={t('st.save.ex.note')} busy={busy}
         onReset={() => setValue(structuredClone(data.settings.executor))} onSave={() => void save(value)} />
     </Card>
   )
@@ -354,22 +394,30 @@ function ExecutorForm({ data, notify, reload }: { data: SettingsView; notify: (t
 
 /* ---------------------------------------------------------------- 来源 */
 
-function SourcesForm({ data, notify, reload }: { data: SettingsView; notify: (text: string, error?: boolean) => void; reload: () => void }) {
+function SourcesForm({ data, notify, reload, focus }: { data: SettingsView; notify: (text: string, error?: boolean) => void; reload: () => void; focus?: string }) {
   const { t, pick } = useLocale()
-  const [sourceId, setSourceId] = useState(data.sources[0]?.id ?? '')
+  const [sourceId, setSourceId] = useState(focus && data.sources.some(item => item.id === focus) ? focus : data.sources[0]?.id ?? '')
   const source = data.sources.find(item => item.id === sourceId)
   const stored = source ? { enabled: source.enabled, config: source.config } : undefined
   const [enabled, setEnabled] = useState(stored?.enabled ?? true)
   const [config, setConfig] = useState<Record<string, unknown>>(() => ({ ...(stored?.config ?? {}) }))
+  const [syncRevision, setSyncRevision] = useState<number>()
 
   useEffect(() => {
     setEnabled(stored?.enabled ?? true)
     setConfig({ ...(stored?.config ?? {}) })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sourceId, data.revision])
+  }, [sourceId])
+  useEffect(() => { if (focus && data.sources.some(source => source.id === focus)) setSourceId(focus) }, [focus])
 
   const revision = data.revision
-  const save = useSaver(`source:${sourceId}`, revision, notify, reload)
+  const { save, busy } = useSaver(`source:${sourceId}`, revision, notify, reload, () => setSyncRevision(revision + 1))
+  useEffect(() => {
+    if (syncRevision === undefined || data.revision < syncRevision) return
+    setEnabled(stored?.enabled ?? true)
+    setConfig({ ...(stored?.config ?? {}) })
+    setSyncRevision(undefined)
+  }, [data.revision, syncRevision, stored])
   const dirty = !!source && (JSON.stringify(config) !== JSON.stringify(stored?.config ?? {}) || enabled !== (stored?.enabled ?? true))
   const block = useMemo(() => ({ enabled, config }), [enabled, config])
 
@@ -401,7 +449,7 @@ function SourcesForm({ data, notify, reload }: { data: SettingsView; notify: (te
           </>
         )}
       </div>
-      <SaveBar dirty={dirty} note={t('st.src.saveNote', { id: sourceId })} busy={false}
+      <SaveBar dirty={dirty} note={t('st.src.saveNote', { id: sourceId })} busy={busy}
         onReset={() => { setEnabled(stored?.enabled ?? true); setConfig({ ...(stored?.config ?? {}) }) }}
         onSave={() => void save(block)} />
     </Card>
@@ -526,9 +574,14 @@ function LlmForm({ data, notify, reload }: { data: SettingsView; notify: (text: 
   const { t } = useLocale()
   const stored = { judge: draftOf(data.settings.llm.judge), worker: draftOf(data.settings.llm.worker) }
   const [value, setValue] = useState(stored)
-  const save = useSaver('llm', data.revision, notify, reload)
+  const [syncRevision, setSyncRevision] = useState<number>()
+  const { save, busy } = useSaver('llm', data.revision, notify, reload, () => setSyncRevision(data.revision + 1))
   const dirty = JSON.stringify(value) !== JSON.stringify(stored)
-  useEffect(() => { setValue(stored) }, [data.revision])
+  useEffect(() => {
+    if (syncRevision === undefined || data.revision < syncRevision) return
+    setValue({ judge: draftOf(data.settings.llm.judge), worker: draftOf(data.settings.llm.worker) })
+    setSyncRevision(undefined)
+  }, [data.revision, syncRevision, data.settings.llm])
 
   const patch = (name: 'judge' | 'worker', part: Partial<EndpointDraft>): void => {
     setValue(current => name === 'judge'
@@ -577,8 +630,59 @@ function LlmForm({ data, notify, reload }: { data: SettingsView; notify: (text: 
         <div className="hint">{t('llm.workerNote')}</div>
         <div className="tl-note warn">{t('llm.fallback')}</div>
       </div>
-      <SaveBar dirty={dirty} note={t('st.save.llm.note')} busy={false}
+      <SaveBar dirty={dirty} note={t('st.save.llm.note')} busy={busy}
         onReset={() => setValue(stored)} onSave={() => void save(value)} />
+    </Card>
+  )
+}
+
+function HealthPanel({ state, go }: { state: PageProps['state']; go: PageProps['go'] }) {
+  const { t } = useLocale()
+  const health = useQuery(() => api.health(), [], 4_000)
+  const rows = health.data ?? []
+  return (
+    <Card>
+      <CardHead title={t('st.group.health')} hint={t('st.group.health.hint')} right={
+        <Btn size="sm" variant="ghost" onClick={health.reload}>{t('st.health.refresh')}</Btn>
+      } />
+      <div className="card-body stack">
+        <div className="grid cols-2">
+          <div className="tl-note">
+            <div className="row spread"><span>{t('st.health.pending')}</span><b className="num">{state?.pendingEffects ?? 0}</b></div>
+            <div className="faint" style={{ fontSize: 11 }}>{t('st.health.pending.hint')}</div>
+          </div>
+          <div className={`tl-note ${state?.problems ? 'err' : ''}`}>
+            <div className="row spread"><span>{t('st.health.state')}</span>
+              <b>{state?.problems ? t('st.health.problem') : t('st.health.ok')}</b></div>
+            <div className="faint" style={{ fontSize: 11 }}>{state?.problems ? `${state.problems} ×` : t('status.okHint')}</div>
+          </div>
+        </div>
+        {health.error ? <LoadError message={health.error} onRetry={health.reload} /> : !rows.length ? <Empty title={t('st.health.empty')} /> : (
+          <div className="scroll-x">
+            <table className="rows responsive">
+              <thead><tr><th>{t('st.health.part')}</th><th>{t('st.health.owner')}</th><th>{t('st.health.state')}</th><th>{t('st.health.failures')}</th><th>{t('st.health.message')}</th><th className="right">{t('st.health.at')}</th></tr></thead>
+              <tbody>
+                {rows.map(row => {
+                  const source = row.id.startsWith('source:') ? row.id.slice('source:'.length)
+                    : row.id.startsWith('sync:') ? row.id.slice('sync:'.length) : undefined
+                  return (
+                  <tr key={row.id}>
+                    <td data-label={t('st.health.part')} className="mono">
+                      {source ? <button className="chip line" style={{ border: 0, cursor: 'pointer' }} onClick={() => go('source', source)}>{row.id}</button> : row.id}
+                    </td>
+                    <td data-label={t('st.health.owner')} className="secondary">{row.owner}</td>
+                    <td data-label={t('st.health.state')}><Chip tone={row.state === 'error' ? 'red' : 'teal'}>{row.state === 'error' ? t('st.health.problem') : t('st.health.ok')}</Chip></td>
+                    <td data-label={t('st.health.failures')} className="num">{row.failures}</td>
+                    <td data-label={t('st.health.message')} className="secondary">{row.message ?? '—'}</td>
+                    <td data-label={t('st.health.at')} className="right faint nowrap">{row.at ? fullTime(row.at) : '—'}</td>
+                  </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </Card>
   )
 }
@@ -589,7 +693,14 @@ function History() {
   return (
     <Card>
       <CardHead title={t('st.group.history')} hint={t('st.history.hint')} />
-      <div className="card-body">
+      <div className="card-body row spread">
+        <div>
+          <div style={{ fontWeight: 500 }}>{t('st.backup.title')}</div>
+          <div className="muted" style={{ fontSize: 11.5, maxWidth: 520 }}>{t('st.backup.hint')}</div>
+        </div>
+        <a className="btn sm" href="/api/backup" download>{t('st.backup.download')}</a>
+      </div>
+      <div className="card-body" style={{ borderTop: '1px solid var(--line)' }}>
         {!history.data?.length ? <Empty title={t('st.history.empty')} /> : (
           <div className="history">
             {history.data.map(row => (

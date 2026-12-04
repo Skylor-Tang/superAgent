@@ -81,6 +81,20 @@ test('a hook post with an idempotency id is stored once', async () => {
   })
 })
 
+test('the settings view shows the canonical Source configuration', async () => {
+  await withDir(async dir => {
+    await open(dir, runtime => {
+      const config = runtime.registry.kind('github')!.defaults!().config
+      runtime.settings.save('source:github', {
+        enabled: true,
+        config: { ...config, agent: '@superagent' },
+      }, runtime.settings.revision(), 'panel')
+      const view = createViews(runtime).settings().sources.find(source => source.id === 'github')
+      assert.equal(view?.config.agent, 'superagent', 'the form reads the configuration the kind actually uses')
+    })
+  })
+})
+
 test('a block that already exists is never overwritten by a start', async () => {
   await withDir(async dir => {
     await open(dir, runtime => {

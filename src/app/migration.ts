@@ -117,6 +117,21 @@ export const MIGRATIONS: Migration[] = [
       `)
     },
   },
+  {
+    version: 5,
+    what: 'domain events are kept for the activity strip, bounded to recent history',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS event (
+          seq INTEGER PRIMARY KEY AUTOINCREMENT,
+          at TEXT NOT NULL,
+          type TEXT NOT NULL,
+          json TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS event_seq ON event (seq);
+      `)
+    },
+  },
 ]
 
 /** The newest version this build knows, which is what a fresh file ends at. */

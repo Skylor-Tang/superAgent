@@ -2,8 +2,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, useQuery } from '../api.ts'
 import type { PageProps } from '../page.ts'
-import { ago, Btn, Card, CardHead, Chip, Confirm, Drawer, Empty, Icon, Load, Metric, Prose, Segmented, StageCell,
-  clockTime, decisionLabel, fullTime, inputLabel, outcomeLabel, reasonZh, reportLabel, stageLabel, strengthLabel, viaLabel } from '../ui.tsx'
+import { ago, Btn, Card, CardHead, Chip, Confirm, Drawer, Empty, Icon, Load, LoadError, Metric, Prose, Segmented, StageCell,
+  clockTime, fullTime, useDomain, type Domain } from '../ui.tsx'
 import type { TicketDetail, TicketRow } from '../types.ts'
 import { useLocale, type Vars } from '../locale.tsx'
 import type { MessageKey } from '../locales/zh.ts'
@@ -23,12 +23,15 @@ const filterOf = (value: string | undefined): Filter | undefined => FILTERS.find
 
 export function ExecutionPage({ param, go, notify, state }: PageProps) {
   const { t } = useLocale()
+  const domain = useDomain()
   const [filter, setFilter] = useState<Filter>(() => filterOf(param) ?? 'open')
   const [paused, setPaused] = useState<boolean | undefined>(state?.paused)
   const [confirmStop, setConfirmStop] = useState(false)
-  const tickets = useQuery(() => api.tickets(filter), [filter], 3_000)
-  const open = useQuery(() => api.tickets('open'), [], 3_000)
-  const ended = useQuery(() => api.tickets('ended'), [], 5_000)
+  const [confirmAccept, setConfirmAccept] = useState(false)
+  const [limit, setLimit] = useState(100)
+  const tickets = useQuery(() => api.tickets(filter, limit), [filter, limit], 3_000)
+  const open = useQuery(() => api.tickets('open', 1000), [], 3_000)
+  const ended = useQuery(() => api.tickets('ended', 20), [], 5_000)
   const count = (predicate: (row: TicketRow) => boolean) => open.data?.items.filter(predicate).length ?? 0
   const counts = {
     person: count(row => row.stage.stage === 'person'),
@@ -42,8 +45,10 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
     const next = filterOf(param)
     if (next) { setFilter(next); setSelected(undefined) }
     else if (param) setSelected(param)
+    else setSelected(undefined)
   }, [param])
-  useEffect(() => { if (paused === undefined && state) setPaused(state.paused) }, [state, paused])
+  useEffect(() => { if (state) setPaused(state.paused) }, [state?.paused])
+  useEffect(() => { setLimit(100) }, [filter])
 
   const detail = useQuery(() => selected ? api.ticket(selected) : Promise.resolve(undefined), [selected], 2_500)
 
@@ -53,6 +58,8 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
       notify(label)
       detail.reload()
       tickets.reload()
+      open.reload()
+      ended.reload()
     } catch (error) {
       notify(error instanceof Error ? error.message : t('ex.failed'), true)
     }
@@ -76,7 +83,7 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
           f={t('ex.metric.person.foot')} onClick={() => setFilter('person')} />
         <Metric k={t('ex.metric.queued')} active={filter === 'pending'} v={counts.queued} f={t('ex.metric.queued.foot')} onClick={() => setFilter('pending')} />
         <Metric k={t('ex.metric.working')} active={filter === 'working'} v={counts.working} f={t('ex.metric.working.foot')} onClick={() => setFilter('working')} />
-        <Metric k={t('ex.metric.ended')} active={filter === 'ended'} v={ended.data?.items.length ?? 0} f={t('ex.metric.ended.foot')} onClick={() => setFilter('ended')} />
+        <Metric k={t('ex.metric.ended')} active={filter === 'ended'} v={ended.data?.total ?? 0} f={t('ex.metric.ended.foot')} onClick={() => setFilter('ended')} />
       </div>
 
       <Card>
@@ -106,10 +113,10 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
           }
         />
         <div className="card-body tight scroll-x">
-          {!tickets.data?.items.length ? (
+          {tickets.error ? <LoadError message={tickets.error} onRetry={tickets.reload} /> : !tickets.data?.items.length ? (
             <Empty title={t('ex.empty.tickets')} hint={t('ex.empty.tickets.hint')} />
           ) : (
-            <table className="rows">
+            <table className="rows responsive">
               <thead>
                 <tr>
                   <th>{t('ex.col.ticket')}</th>
@@ -122,41 +129,49 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
               </thead>
               <tbody>
                 {tickets.data.items.map((ticket: TicketRow) => (
-                  <tr key={ticket.id} className={`clickable ${selected === ticket.id ? 'selected' : ''}`} onClick={() => setSelected(ticket.id)}>
+                  <tr key={ticket.id} className={`clickable ${selected === ticket.id ? 'selected' : ''}`} tabIndex={0}
+                    onClick={() => { setSelected(ticket.id); window.location.hash = `#/execution/${encodeURIComponent(ticket.id)}` }}
+                    onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setSelected(ticket.id); window.location.hash = `#/execution/${encodeURIComponent(ticket.id)}` } }}>
                     <td>
                       <div className="primary truncate" style={{ maxWidth: 420 }}>{ticket.title}</div>
                       <div className="secondary">
                         <span className="mono">{ticket.id.slice(0, 8)}</span>
-                        {ticket.ended ? ` · ${outcomeLabel[ticket.ended.outcome] ?? ticket.ended.outcome}` : ''}
-                        {ticket.report ? ` · ${reportLabel[ticket.report.state] ?? ticket.report.state}` : ''}
+                        {ticket.ended ? ` · ${domain.outcomeLabel[ticket.ended.outcome] ?? ticket.ended.outcome}` : ''}
+                        {ticket.report ? ` · ${domain.reportLabel[ticket.report.state] ?? ticket.report.state}` : ''}
                       </div>
                     </td>
-                    <td><StageCell ticket={ticket} /></td>
-                    <td><span className="chip line">{strengthLabel(ticket.strength)}</span></td>
-                    <td className="secondary truncate" style={{ maxWidth: 150 }}>{ticket.rules.join('、') || '—'}</td>
-                    <td>
+                    <td data-label={t('ex.col.stage')}><StageCell ticket={ticket} /></td>
+                    <td data-label={t('ex.col.mandate')}><span className="chip line">{domain.strengthLabel(ticket.strength)}</span></td>
+                    <td data-label={t('ex.col.rules')} className="secondary truncate" style={{ maxWidth: 150 }}>{ticket.rules.join(t('list.separator')) || '—'}</td>
+                    <td data-label={t('ex.col.thread')}>
                       {ticket.thread ? (
                         <button className="chip line" style={{ border: 0, cursor: 'pointer' }} onClick={event => { event.stopPropagation(); go('trigger', ticket.thread!) }}>
                           {ticket.thread}
                         </button>
                       ) : <span className="faint">—</span>}
                     </td>
-                    <td className="right faint nowrap">{ago(ticket.updatedAt, t)}</td>
+                    <td data-label={t('ex.col.updated')} className="right faint nowrap">{ago(ticket.updatedAt, t)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           )}
         </div>
+        {tickets.data && tickets.data.total > tickets.data.items.length && limit < 1000 ? (
+          <div className="card-foot row spread">
+            <span>{t('list.showing', { shown: tickets.data.items.length, total: tickets.data.total })}</span>
+            <Btn size="sm" variant="ghost" onClick={() => setLimit(value => Math.min(1000, value + 100))}>{t('list.loadMore')}</Btn>
+          </div>
+        ) : null}
       </Card>
 
       <Card>
         <CardHead title={t('ex.ended.recent')} hint={t('ex.ended.hint')} right={
-          <span className="faint" style={{ fontSize: 11 }}>{t('tg.count', { count: ended.data?.items.length ?? 0 })}</span>
+          <span className="faint" style={{ fontSize: 11 }}>{t('tg.count', { count: ended.data?.total ?? 0 })}</span>
         } />
         <div className="card-body tight scroll-x">
-          {!ended.data?.items.length ? <Empty title={t('ex.ended.empty')} /> : (
-            <table className="rows">
+          {ended.error ? <LoadError message={ended.error} onRetry={ended.reload} /> : !ended.data?.items.length ? <Empty title={t('ex.ended.empty')} /> : (
+            <table className="rows responsive">
               <thead>
                 <tr>
                   <th>{t('ex.col.ticket')}</th>
@@ -168,17 +183,18 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
               </thead>
               <tbody>
                 {ended.data.items.slice(0, 8).map(ticket => (
-                  <tr key={ticket.id} className="clickable" onClick={() => setSelected(ticket.id)}>
+                  <tr key={ticket.id} className="clickable" tabIndex={0} onClick={() => { setSelected(ticket.id); window.location.hash = `#/execution/${encodeURIComponent(ticket.id)}` }}
+                    onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setSelected(ticket.id); window.location.hash = `#/execution/${encodeURIComponent(ticket.id)}` } }}>
                     <td>
                       <div className="primary truncate" style={{ maxWidth: 420 }}>{ticket.title}</div>
                       <div className="secondary mono">{ticket.id.slice(0, 8)}{ticket.ended?.reason ? ` · ${ticket.ended.reason}` : ''}</div>
                     </td>
-                    <td><Chip tone={ticket.ended?.outcome === 'completed' || ticket.ended?.outcome === 'merged' ? 'teal' : ticket.ended?.outcome === 'stopped' ? 'orange' : 'line'}>
-                      {outcomeLabel[ticket.ended?.outcome ?? ''] ?? ticket.ended?.outcome}
+                    <td data-label={t('ex.col.result')}><Chip tone={ticket.ended?.outcome === 'completed' || ticket.ended?.outcome === 'merged' ? 'teal' : ticket.ended?.outcome === 'stopped' ? 'orange' : 'line'}>
+                      {domain.outcomeLabel[ticket.ended?.outcome ?? ''] ?? ticket.ended?.outcome}
                     </Chip></td>
-                    <td className="secondary">{ticket.ended?.by === 'human' ? t('ex.by.human') : t('ex.by.executor')}</td>
-                    <td className="secondary">{ticket.report ? (reportLabel[ticket.report.state] ?? ticket.report.state) : '—'}</td>
-                    <td className="right faint nowrap">{ago(ticket.ended?.at, t)}</td>
+                    <td data-label={t('ex.col.endedBy')} className="secondary">{ticket.ended?.by === 'human' ? t('ex.by.human') : t('ex.by.executor')}</td>
+                    <td data-label={t('ex.col.lastReport')} className="secondary">{ticket.report ? (domain.reportLabel[ticket.report.state] ?? ticket.report.state) : '—'}</td>
+                    <td data-label={t('ex.col.endedAt')} className="right faint nowrap">{ago(ticket.ended?.at, t)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -192,17 +208,22 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
         title={detail.data?.title ?? t('ex.drawer.title')}
         sub={detail.data ? <span className="row" style={{ gap: 8 }}><StageCell ticket={detail.data} />
           <span className="mono">{detail.data.id.slice(0, 10)}</span>
-          <span>·</span><span>{viaLabel[detail.data.via] ?? detail.data.via}</span></span> : undefined}
+          <span>·</span><span>{domain.viaLabel[detail.data.via] ?? detail.data.via}</span></span> : undefined}
         onClose={() => { setSelected(undefined); window.location.hash = '#/execution' }}
         actions={detail.data ? (
           <>
+            {detail.data.origin.thread ? (
+              <Btn size="sm" variant="ghost" onClick={() => go('trigger', detail.data!.origin.thread!)}>
+                <Icon name="link" size={12} />{t('ex.viewThread')}
+              </Btn>
+            ) : null}
             {detail.data.canRetry ? (
               <Btn size="sm" variant="primary" onClick={() => void act(t('ex.retried'), () => api.retry(detail.data!.id))}>
                 <Icon name="retry" size={12} />{t('ex.retry')}
               </Btn>
             ) : null}
             {detail.data.follows.filter(follow => !follow.closed).length ? (
-              <Btn size="sm" variant="primary" onClick={() => void act(t('ex.accepted'), () => api.closeThread(detail.data!.follows.find(f => !f.closed)!.thread, 'merged'))}>
+              <Btn size="sm" variant="primary" onClick={() => setConfirmAccept(true)}>
                 <Icon name="check" size={12} />{t('ex.accept')}
               </Btn>
             ) : null}
@@ -215,7 +236,7 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
           </>
         ) : undefined}
       >
-        {detail.data ? <TicketDetailView ticket={detail.data} notify={notify} onChanged={() => { detail.reload(); tickets.reload() }} /> : null}
+        {detail.data ? <TicketDetailView ticket={detail.data} notify={notify} onChanged={() => { detail.reload(); tickets.reload(); open.reload(); ended.reload() }} /> : null}
       </Drawer>
 
       <Confirm
@@ -226,6 +247,17 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
         confirmLabel={t('ex.stop.confirm')}
         onCancel={() => setConfirmStop(false)}
         onConfirm={() => { setConfirmStop(false); void act(t('ex.stopped'), () => api.stop(detail.data!.id, t('ex.stopped'))) }}
+      />
+      <Confirm
+        open={confirmAccept}
+        title={t('ex.accept.title')}
+        body={t('ex.accept.body')}
+        confirmLabel={t('ex.accept.confirm')}
+        onCancel={() => setConfirmAccept(false)}
+        onConfirm={() => {
+          setConfirmAccept(false)
+          void act(t('ex.accepted'), () => api.closeThread(detail.data!.follows.find(f => !f.closed)!.thread, 'merged'))
+        }}
       />
     </>
   )
@@ -240,7 +272,7 @@ interface Step { at: string; kind?: string; who: ReactNode; text?: string; extra
  * Every fact is one the store already holds: the Trigger it came from, the Decision that accepted it, each Assignment's
  * start and end and report, every Input with how far it got, and why the Ticket ended. Nothing here is inferred.
  */
-function storyOf(ticket: TicketDetail, t: (key: MessageKey, vars?: Vars) => string): Step[] {
+function storyOf(ticket: TicketDetail, t: (key: MessageKey, vars?: Vars) => string, domain: Domain): Step[] {
   const story: Step[] = [{
     at: ticket.origin.at, kind: 'trigger',
     who: <>{t('ex.story.trigger')} · <b style={{ color: 'var(--fg-2)' }}>{ticket.origin.actor}</b>@{ticket.origin.source}
@@ -251,9 +283,9 @@ function storyOf(ticket: TicketDetail, t: (key: MessageKey, vars?: Vars) => stri
     const decision = ticket.decision
     story.push({
       at: decision.at, kind: decision.kind,
-      who: <>{t('ex.story.decision')} · {decisionLabel[decision.kind] ?? decision.kind}
+      who: <>{t('ex.story.decision')} · {domain.decisionLabel[decision.kind] ?? decision.kind}
         {decision.rules.length ? t('ex.story.matched', { rules: decision.rules.join(t('list.separator')) }) : ''}</>,
-      text: reasonZh(decision),
+      text: domain.reasonText(decision),
     })
   }
   for (const assignment of ticket.assignments.slice().reverse()) {
@@ -262,7 +294,7 @@ function storyOf(ticket: TicketDetail, t: (key: MessageKey, vars?: Vars) => stri
     if (assignment.report) {
       story.push({
         at: assignment.report.at, kind: `report-${assignment.report.state}`,
-        who: t('ex.story.report', { state: reportLabel[assignment.report.state] ?? assignment.report.state }),
+        who: t('ex.story.report', { state: domain.reportLabel[assignment.report.state] ?? assignment.report.state }),
         text: assignment.report.summary,
       })
     }
@@ -273,7 +305,7 @@ function storyOf(ticket: TicketDetail, t: (key: MessageKey, vars?: Vars) => stri
   for (const input of ticket.inputs) {
     story.push({
       at: input.at, kind: 'input',
-      who: <>{t('ex.story.input', { kind: inputLabel(input.kind) })}{input.human ? t('tg.suffix.person') : ''}{input.context ? t('ex.story.marker.context') : ''}
+      who: <>{t('ex.story.input', { kind: domain.inputLabel(input.kind) })}{input.human ? t('tg.suffix.person') : ''}{input.context ? t('ex.story.marker.context') : ''}
         {input.undelivered ? t('ex.story.marker.undelivered') : ''}{input.readAt === null ? t('ex.story.marker.deliveredUnread') : ''}{input.readAt ? t('ex.story.marker.read') : ''}</>,
       text: input.text,
       extras: (
@@ -294,7 +326,7 @@ function storyOf(ticket: TicketDetail, t: (key: MessageKey, vars?: Vars) => stri
   if (ticket.ended) {
     story.push({
       at: ticket.ended.at, kind: `end-${ticket.ended.outcome}`,
-      who: t('ex.story.end', { outcome: outcomeLabel[ticket.ended.outcome] ?? ticket.ended.outcome, by: ticket.ended.by === 'human' ? t('ex.by.human') : t('ex.by.executor') }),
+      who: t('ex.story.end', { outcome: domain.outcomeLabel[ticket.ended.outcome] ?? ticket.ended.outcome, by: ticket.ended.by === 'human' ? t('ex.by.human') : t('ex.by.executor') }),
       text: ticket.ended.reason,
     })
   }
@@ -305,9 +337,14 @@ function TicketDetailView({ ticket, notify, onChanged }: {
   ticket: TicketDetail; notify: (text: string, error?: boolean) => void; onChanged: () => void
 }) {
   const { t } = useLocale()
+  const domain = useDomain()
   const [note, setNote] = useState('')
+  const [answerText, setAnswerText] = useState('')
+  const [resultText, setResultText] = useState<string>()
+  useEffect(() => { setNote(''); setAnswerText(''); setResultText(undefined) }, [ticket.id])
+  const [confirmClose, setConfirmClose] = useState<string>()
   const report = ticket.assignments.find(assignment => assignment.report)?.report
-  const story = storyOf(ticket, t)
+  const story = storyOf(ticket, t, domain)
   const actSlot = async (thread: string) => {
     try { await api.closeThread(thread, 'closed'); notify(t('ex.threadClosed')); onChanged() } catch (error) { notify(String(error), true) }
   }
@@ -316,7 +353,7 @@ function TicketDetailView({ ticket, notify, onChanged }: {
     <>
       {ticket.stage.stage === 'person' ? (
         <div className="tl-note warn">
-          <b>{stageLabel(ticket.stage)}</b>
+          <b>{domain.stageLabel(ticket.stage)}</b>
           {' · '}
           {ticket.question ?? (ticket.report?.state === 'ready' ? ticket.report.summary : ticket.deliveryError ?? ticket.report?.summary ?? t('ex.waitingPerson'))}
         </div>
@@ -324,7 +361,7 @@ function TicketDetailView({ ticket, notify, onChanged }: {
 
       <div className="section-title"><h3>{t('ex.mandate.title')}</h3><span className="hint">{t('ex.mandate.hint')}</span></div>
       <div className="defs">
-        <dt>{t('ex.mandate.via')}</dt><dd>{viaLabel[ticket.mandate.basis.via] ?? ticket.mandate.basis.via}
+        <dt>{t('ex.mandate.via')}</dt><dd>{domain.viaLabel[ticket.mandate.basis.via] ?? ticket.mandate.basis.via}
           {ticket.mandate.basis.addressed ? ` · ${ticket.mandate.basis.addressed}` : ''}
           {ticket.mandate.basis.cell ? t('ex.mandate.cell', { cell: ticket.mandate.basis.cell }) : ''}
           {ticket.mandate.basis.row ? t('ex.mandate.row', { row: ticket.mandate.basis.row }) : ''}
@@ -339,8 +376,8 @@ function TicketDetailView({ ticket, notify, onChanged }: {
           <>
             <dt>{t('ex.mandate.decision')}</dt>
             <dd>
-              <Chip tone={ticket.decision.kind === 'accept' ? 'teal' : 'line'}>{decisionLabel[ticket.decision.kind]}</Chip>
-              <span className="muted" style={{ marginLeft: 6 }}>{reasonZh(ticket.decision)}</span>
+              <Chip tone={ticket.decision.kind === 'accept' ? 'teal' : 'line'}>{domain.decisionLabel[ticket.decision.kind]}</Chip>
+              <span className="muted" style={{ marginLeft: 6 }}>{domain.reasonText(ticket.decision)}</span>
             </dd>
           </>
         ) : null}
@@ -364,7 +401,7 @@ function TicketDetailView({ ticket, notify, onChanged }: {
                     ? <Chip tone="teal">{follow.closed.outcome === 'merged' ? t('ex.follows.merged') : t('ex.follows.closed')}</Chip>
                     : <>
                       <Chip tone="amber">{t('ex.follows.awaiting')}</Chip>
-                      <Btn size="sm" onClick={() => void actSlot(follow.thread)}>{t('ex.follows.close')}</Btn>
+                      <Btn size="sm" onClick={() => setConfirmClose(follow.thread)}>{t('ex.follows.close')}</Btn>
                     </>}
                 </span>
               </div>
@@ -397,7 +434,7 @@ function TicketDetailView({ ticket, notify, onChanged }: {
               <span className="mono faint" style={{ fontSize: 10.5 }}>{assignment.id.slice(0, 10)}</span>
               <span className="spacer" />
               {assignment.report ? <Chip tone={assignment.report.state === 'ready' ? 'teal' : assignment.report.state === 'failed' || assignment.report.state === 'blocked' ? 'orange' : 'line'}>
-                {reportLabel[assignment.report.state] ?? assignment.report.state}
+                {domain.reportLabel[assignment.report.state] ?? assignment.report.state}
               </Chip> : null}
             </div>
             {assignment.report ? <Prose>{assignment.report.summary}</Prose> : <span className="faint" style={{ fontSize: 11.5 }}>{t('ex.assign.noReport')}</span>}
@@ -411,20 +448,62 @@ function TicketDetailView({ ticket, notify, onChanged }: {
         {!ticket.assignments.length ? <Empty title={t('ex.assign.empty')} /> : null}
       </div>
 
-      <div className="section-title"><h3>{t('ex.note.title')}</h3><span className="hint">{t('ex.note.hint')}</span></div>
-      <div className="field">
-        <textarea value={note} onChange={event => setNote(event.target.value)} placeholder={t('ex.note.placeholder')} />
-        <div className="row">
-          <Btn size="sm" disabled={!note.trim() || !!ticket.ended} onClick={async () => {
-            try { await api.note(ticket.id, note.trim()); setNote(''); notify(t('ex.note.sent')); onChanged() } catch (error) { notify(String(error), true) }
-          }}>{t('ex.note.send')}</Btn>
-          {report?.state === 'ready' ? (
-            <Btn size="sm" onClick={async () => {
-              try { await api.reply(ticket.id, `${t('ex.result.prefix')}${report.summary}`); notify(t('ex.result.replied')) } catch (error) { notify(String(error), true) }
-            }}>{t('ex.result.reply')}</Btn>
-          ) : null}
+      {ticket.stage.stage === 'person' && ticket.stage.action === 'answer' ? (
+        <>
+          <div className="section-title"><h3>{t('ex.answer.title')}</h3><span className="hint">{t('ex.answer.hint')}</span></div>
+          <div className="field">
+            <textarea value={answerText} onChange={event => setAnswerText(event.target.value)}
+              placeholder={t('ex.answer.placeholder')} />
+            <div className="row">
+              <Btn size="sm" variant="primary" disabled={!answerText.trim()} onClick={async () => {
+                try {
+                  await api.answer(ticket.id, answerText.trim())
+                  setAnswerText('')
+                  notify(t('ex.answer.sent'))
+                  onChanged()
+                } catch (error) { notify(String(error), true) }
+              }}>{t('ex.answer.send')}</Btn>
+            </div>
+          </div>
+        </>
+      ) : null}
+
+      {ticket.execution ? (
+        <div>
+          <Btn size="sm" variant="ghost" onClick={async () => {
+            try { setResultText((await api.ticketResult(ticket.id)).text) }
+            catch (error) { notify(String(error), true) }
+          }}>{t('ex.result.view')}</Btn>
+          {resultText ? <pre className="result-text">{resultText}</pre> : null}
         </div>
-      </div>
+      ) : null}
+
+      {ticket.stage.action !== 'answer' ? (
+        <>
+          <div className="section-title"><h3>{t('ex.note.title')}</h3><span className="hint">{t('ex.note.hint')}</span></div>
+          <div className="field">
+            <textarea value={note} onChange={event => setNote(event.target.value)} placeholder={t('ex.note.placeholder')} />
+            <div className="row">
+              <Btn size="sm" disabled={!note.trim() || !!ticket.ended} onClick={async () => {
+                try { await api.note(ticket.id, note.trim()); setNote(''); notify(t('ex.note.sent')); onChanged() } catch (error) { notify(String(error), true) }
+              }}>{t('ex.note.send')}</Btn>
+              {report?.state === 'ready' ? (
+                <Btn size="sm" onClick={async () => {
+                  try { await api.reply(ticket.id, `${t('ex.result.prefix')}${report.summary}`); notify(t('ex.result.replied')) } catch (error) { notify(String(error), true) }
+                }}>{t('ex.result.reply')}</Btn>
+              ) : null}
+            </div>
+          </div>
+        </>
+      ) : null}
+      <Confirm
+        open={!!confirmClose}
+        title={t('ex.follows.closeTitle')}
+        body={t('ex.follows.closeBody')}
+        confirmLabel={t('ex.follows.closeConfirm')}
+        onCancel={() => setConfirmClose(undefined)}
+        onConfirm={() => { const thread = confirmClose; setConfirmClose(undefined); if (thread) void actSlot(thread) }}
+      />
     </>
   )
 }

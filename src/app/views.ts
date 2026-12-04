@@ -101,6 +101,8 @@ export function createViews(runtime: Runtime) {
   const since = () => new Date(now() - DAY).toISOString()
 
   const tickets = () => store.tickets.list()
+  const openTickets = () => store.tickets.open()
+  const endedTickets = () => store.tickets.ended()
   const threads = () => store.threads.list()
 
   const labelOf = (key: string) => threadLabel(store.threads.get(key), key)
@@ -178,7 +180,7 @@ export function createViews(runtime: Runtime) {
         problems: problems.length,
         pendingEffects: runtime.effects.pending(),
         workers: { active: runtime.executor.activeCount(), max: runtime.settings.current().executor.maxWorkers },
-        events: runtime.events.slice(-40).reverse(),
+        events: store.events.recent(40),
       }
     },
 
@@ -188,7 +190,7 @@ export function createViews(runtime: Runtime) {
 
     /** Question 1: does anything need me now? Then the last day's flow, then load. */
     overview() {
-      const open = tickets().filter(ticket => !ticket.ended)
+      const open = openTickets()
       const rows = open.map(ticketRow)
       const needsPerson = rows.filter(row => row.stage.stage === 'person')
       const byAction = {
@@ -221,9 +223,10 @@ export function createViews(runtime: Runtime) {
         load: {
           active: runtime.executor.activeCount(),
           max: settings.executor.maxWorkers,
-          working: rows.filter(row => row.stage.stage === 'working').length,
+          working: rows.filter(row => row.stage.stage === 'working' && row.stage.action !== 'queued').length,
+          queued: rows.filter(row => row.stage.stage === 'working' && row.stage.action === 'queued').length,
           idle: rows.filter(row => row.stage.stage === 'idle').length,
-          open: rows.length,
+          open: store.tickets.count('open'),
         },
         recentTickets: rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 6),
       }
@@ -253,7 +256,8 @@ export function createViews(runtime: Runtime) {
         }
       })
       const dropped = store.receipts(200).filter(receipt => receipt.status === 'dropped').map(receiptRow)
-      return { instances, dropped }
+      const outbox = store.receipts(100).filter(receipt => receipt.status === 'pending').map(receiptRow)
+      return { instances, dropped, outbox }
     },
 
     /** A Source's own words: the conversation a person writes into, and the agent answers in. */
@@ -267,7 +271,7 @@ export function createViews(runtime: Runtime) {
     },
 
     /** Question 2, part two: Threads, by what a supervisor is looking for. */
-    threads(filter: 'subscribed' | 'evaluating' | 'new' | 'all' = 'all') {
+    threads(filter: 'subscribed' | 'evaluating' | 'new' | 'all' = 'all', limit = 100, offset = 0) {
       const recent = store.triggersSince(since())
       const counts = new Map<string, number>()
       for (const item of recent) for (const ref of item.trigger.threads) {
@@ -292,7 +296,8 @@ export function createViews(runtime: Runtime) {
         : filter === 'subscribed' ? row.subscriptions > 0
           : filter === 'evaluating' ? row.evaluating
             : row.triggers24h > 0)
-      return { items: filtered.sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? '')).slice(0, 1000), total: rows.length }
+      const sorted = filtered.sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? ''))
+      return { items: sorted.slice(offset, offset + limit), total: sorted.length }
     },
 
     /** Question 3: one Thread, from Trigger through Decision to the Tickets it reached. */
@@ -317,16 +322,17 @@ export function createViews(runtime: Runtime) {
     },
 
     /** Question 2, part three: the Decisions, by what was decided. */
-    decisions(filter: 'all' | 'accept' | 'ignore' | 'stop' | 'unavailable' = 'all') {
+    decisions(filter: 'all' | 'accept' | 'ignore' | 'stop' | 'unavailable' = 'all', limit = 100, offset = 0) {
       const kind = filter === 'all' ? undefined : filter
-      return { items: store.decisions.byKind(kind).map(decisionRow), total: store.decisions.count(kind) }
+      return { items: store.decisions.byKind(kind, limit, offset).map(decisionRow), total: store.decisions.count(kind) }
     },
 
     /** Question 1, part two: the Tickets, by stage. */
-    tickets(filter: 'open' | 'pending' | 'working' | 'waiting' | 'ended' | 'person' = 'open') {
-      const all = tickets().map(ticketRow)
+    tickets(filter: 'open' | 'pending' | 'working' | 'waiting' | 'ended' | 'person' = 'open', limit = 100, offset = 0) {
+      const closed = filter === 'ended'
+      const all = (closed ? endedTickets() : openTickets()).map(ticketRow)
       const items = all.filter(row => {
-        if (filter === 'ended') return !!row.ended
+        if (closed) return !!row.ended
         if (row.ended) return false
         if (filter === 'open') return true
         if (filter === 'person') return row.stage.stage === 'person'
@@ -334,7 +340,9 @@ export function createViews(runtime: Runtime) {
         if (filter === 'pending') return row.stage.stage === 'working' && row.stage.action === 'queued'
         return row.stage.stage === 'working'
       })
-      return { items: items.slice(0, 1000), total: all.length }
+      const rank = (row: TicketRow): number => row.ended ? 3 : row.stage.stage === 'person' ? 0 : row.stage.stage === 'working' ? 1 : 2
+      items.sort((a, b) => rank(a) - rank(b) || b.updatedAt.localeCompare(a.updatedAt))
+      return { items: items.slice(offset, offset + limit), total: items.length }
     },
 
     /** One Ticket: why it exists, what it waits for, what it has been told, and what its worker did. */
@@ -355,7 +363,7 @@ export function createViews(runtime: Runtime) {
           undelivered: ticket.undelivered.includes(input.id), ...input.note ? { note: input.note } : {},
         } : {},
         ...input.kind === 'policy-changed' ? { from: input.from, to: input.to, effect: input.effect } : {},
-        ...input.kind === 'text' || input.kind === 'note' ? { text: input.text } : {},
+        ...input.kind === 'text' || input.kind === 'note' || input.kind === 'answer' ? { text: input.text } : {},
         ...input.kind === 'resumed' ? { triggerId: input.triggerId } : {},
       }))
       return {
@@ -381,6 +389,7 @@ export function createViews(runtime: Runtime) {
         follows: ticket.follows ?? [],
         threads: [...new Set(threadsOf)],
         canRetry: canRetry(ticket),
+        answerTo: ticket.attention?.triggerId,
         mayRequestStatus: liveTicket(ticket) && latestAssignment(ticket)?.report?.state === 'waiting',
       }
     },
@@ -402,7 +411,7 @@ export function createViews(runtime: Runtime) {
         policyVersion: runtime.settings.version(),
         settings: redactedSettings,
         sources: runtime.registry.instances().map(instance => {
-          const redacted = redactFields(instance.kind.fields, settings.sources[instance.id]?.config ?? {})
+          const redacted = redactFields(instance.kind.fields, instance.config)
           return {
             id: instance.id, kind: instance.kind.id, title: instance.kind.title, fields: instance.kind.fields,
             enabled: settings.sources[instance.id]?.enabled ?? false,

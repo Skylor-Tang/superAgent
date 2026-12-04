@@ -1,8 +1,17 @@
 /** 总览：先回答「现在有没有事需要我」，再给健康与最近变化。 */
 import { api, useQuery } from '../api.ts'
-import type { PageProps } from '../page.ts'
-import { ago, Bars, Btn, Card, CardHead, Dot, Empty, Icon, Load, Metric, StageCell, clockTime, eventLabel, strengthLabel, ago as timeAgo } from '../ui.tsx'
+import type { PageId, PageProps } from '../page.ts'
+import { ago, Bars, Btn, Card, CardHead, Dot, Empty, Icon, Load, LoadError, Metric, StageCell, clockTime, useDomain, ago as timeAgo } from '../ui.tsx'
 import { useLocale } from '../locale.tsx'
+
+const eventTarget = (data: unknown): { page: PageId; param: string } | undefined => {
+  if (!data || typeof data !== 'object') return undefined
+  const record = data as Record<string, unknown>
+  if (typeof record.ticketId === 'string') return { page: 'execution', param: record.ticketId }
+  if (typeof record.threadKey === 'string') return { page: 'trigger', param: record.threadKey }
+  if (Array.isArray(record.threads) && typeof record.threads[0] === 'string') return { page: 'trigger', param: record.threads[0] }
+  return undefined
+}
 
 const eventDetail = (data: unknown): string => {
   if (!data || typeof data !== 'object') return ''
@@ -15,6 +24,7 @@ const eventDetail = (data: unknown): string => {
 
 export function OverviewPage({ go, reload, state }: PageProps) {
   const { t } = useLocale()
+  const domain = useDomain()
   const overview = useQuery(() => api.overview(), [], 3_000)
   const data = overview.data
 
@@ -35,10 +45,10 @@ export function OverviewPage({ go, reload, state }: PageProps) {
           onClick={() => go('execution', 'person')}
         />
         <Metric
-          k={t('ov.running')} v={data ? `${data.load.working + data.load.idle}` : '—'}
+          k={t('ov.running')} v={data ? data.load.active : '—'}
           f={data
             ? t('ov.running.footer', {
-              active: data.load.active, max: data.load.max, queued: data.load.working, idle: data.load.idle,
+              active: data.load.active, max: data.load.max, queued: data.load.queued, idle: data.load.idle,
             })
             : ''}
           onClick={() => go('execution')}
@@ -52,9 +62,24 @@ export function OverviewPage({ go, reload, state }: PageProps) {
           k={t('ov.problems')} tone={(data?.problems.length ?? 0) ? 'problem' : undefined}
           v={data?.problems.length ?? 0}
           f={data?.problems.length ? t('ov.problems.footer') : t('ov.problems.ok')}
-          onClick={() => go('settings')}
+          onClick={() => go('settings', 'health')}
         />
       </div>
+
+      {data && data.flow.received === 0 && data.load.open === 0 ? (
+        <Card className="quickstart">
+          <div className="card-body row wrap" style={{ justifyContent: 'space-between' }}>
+            <div className="stack tight">
+              <div className="section-title"><h3>{t('ov.start.title')}</h3></div>
+              <div className="muted" style={{ fontSize: 12.5, maxWidth: 760 }}>{t('ov.start.body')}</div>
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <Btn size="sm" variant="primary" onClick={() => go('source')}>{t('ov.start.sources')}</Btn>
+              <Btn size="sm" onClick={() => go('settings', 'eval')}>{t('ov.start.settings')}</Btn>
+            </div>
+          </div>
+        </Card>
+      ) : null}
 
       <div className="grid main-side">
         <div className="stack">
@@ -72,7 +97,7 @@ export function OverviewPage({ go, reload, state }: PageProps) {
             {data ? (
               <div className="list">
                 {data.needsPerson.map(ticket => (
-                  <button key={ticket.id} className="list-row" onClick={() => go('execution', ticket.id)}>
+                  <button key={ticket.id} className="list-row needs-row" onClick={() => go('execution', ticket.id)}>
                     <span style={{ paddingTop: 6 }}><StageCell ticket={ticket} /></span>
                     <span className="grow">
                       <span className="title">{ticket.title}</span>
@@ -98,20 +123,21 @@ export function OverviewPage({ go, reload, state }: PageProps) {
           <CardHead title={t('ov.recentTickets')} right={<Btn size="sm" variant="ghost" onClick={() => go('execution')}>{t('ov.allTickets')}<Icon name="chevron" size={13} /></Btn>} />
           <div className="card-body tight scroll-x">
             {!data?.recentTickets.length ? <Empty title={t('ov.empty.tickets')} hint={t('ov.empty.tickets.hint')} /> : (
-              <table className="rows">
+              <table className="rows responsive">
                 <thead>
                   <tr><th>{t('ov.column.ticket')}</th><th>{t('ov.column.stage')}</th><th>{t('ov.column.mandate')}</th><th className="right">{t('ov.column.updated')}</th></tr>
                 </thead>
                 <tbody>
                   {data.recentTickets.map(ticket => (
-                    <tr key={ticket.id} className="clickable" onClick={() => go('execution', ticket.id)}>
+                    <tr key={ticket.id} className="clickable" tabIndex={0} onClick={() => go('execution', ticket.id)}
+                      onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); go('execution', ticket.id) } }}>
                       <td>
                         <div className="primary truncate" style={{ maxWidth: 300 }}>{ticket.title}</div>
                         <div className="secondary mono">{ticket.id.slice(0, 10)} · {ticket.rules.join(t('list.separator')) || '—'}</div>
                       </td>
-                      <td><StageCell ticket={ticket} /></td>
-                      <td><span className="chip line">{strengthLabel(ticket.strength)}</span></td>
-                      <td className="right faint nowrap">{timeAgo(ticket.updatedAt, t)}</td>
+                      <td data-label={t('ov.column.stage')}><StageCell ticket={ticket} /></td>
+                      <td data-label={t('ov.column.mandate')}><span className="chip line">{domain.strengthLabel(ticket.strength)}</span></td>
+                      <td data-label={t('ov.column.updated')} className="right faint nowrap">{timeAgo(ticket.updatedAt, t)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -146,15 +172,26 @@ export function OverviewPage({ go, reload, state }: PageProps) {
             <div className="card-body tight">
               {!state?.events.length ? <Empty title={t('ov.empty.events')} hint={t('ov.empty.events.hint')} /> : (
                 <div className="list">
-                  {state.events.slice(0, 7).map((event, index) => (
-                    <div key={`${event.at}-${index}`} className="list-row static" style={{ padding: '7px 14px' }}>
-                      <span className="faint mono nowrap" style={{ fontSize: 10.5, paddingTop: 2 }}>{clockTime(event.at)}</span>
-                      <span className="grow">
-                        <span className="title" style={{ fontSize: 12 }}>{eventLabel[event.type] ?? event.type}</span>
-                        <span className="sub mono" style={{ fontSize: 10.5, WebkitLineClamp: 1 }}>{eventDetail(event.data)}</span>
-                      </span>
-                    </div>
-                  ))}
+                  {state.events.slice(0, 7).map((event, index) => {
+                    const target = eventTarget(event.data)
+                    return (
+                      <div key={`${event.at}-${index}`} className={`list-row ${target ? '' : 'static'}`} style={{ padding: '7px 14px' }}
+                        {...target ? {
+                          role: 'button', tabIndex: 0,
+                          onClick: () => go(target.page, target.param),
+                          onKeyDown: (eventKey: React.KeyboardEvent) => {
+                            if (eventKey.key === 'Enter' || eventKey.key === ' ') { eventKey.preventDefault(); go(target.page, target.param) }
+                          },
+                        } : {}}>
+                        <span className="faint mono nowrap" style={{ fontSize: 10.5, paddingTop: 2 }}>{clockTime(event.at)}</span>
+                        <span className="grow">
+                          <span className="title" style={{ fontSize: 12 }}>{domain.eventLabel[event.type] ?? event.type}</span>
+                          <span className="sub mono" style={{ fontSize: 10.5, WebkitLineClamp: 1 }}>{eventDetail(event.data)}</span>
+                        </span>
+                        {target ? <Icon name="chevron" size={13} className="faint" /> : null}
+                      </div>
+                    )
+                  })}
                 </div>
               )}
             </div>
@@ -187,7 +224,8 @@ export function OverviewPage({ go, reload, state }: PageProps) {
 
       {data?.problems.length ? (
         <Card>
-          <CardHead title={t('ov.problems')} hint={t('ov.problems.hint')} />
+          <CardHead title={t('ov.problems')} hint={t('ov.problems.hint')}
+            right={<Btn size="sm" variant="ghost" onClick={() => go('settings', 'health')}>{t('st.group.health')}<Icon name="chevron" size={12} /></Btn>} />
           <div className="card-body tight">
             <div className="list">
               {data.problems.map(problem => (
@@ -209,7 +247,7 @@ export function OverviewPage({ go, reload, state }: PageProps) {
         <span>{t('ov.refreshNote')}</span>
         <Btn size="sm" variant="ghost" onClick={() => { overview.reload(); reload() }}>{t('ov.refresh')}</Btn>
       </div>
-      {overview.error ? <div className="empty">{overview.error}</div> : null}
+      {overview.error ? <LoadError message={overview.error} onRetry={overview.reload} /> : null}
     </>
   )
 }

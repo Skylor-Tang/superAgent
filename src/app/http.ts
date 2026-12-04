@@ -4,6 +4,9 @@
  * It is the same surface the original exposes, with the same discipline: same-origin and loopback only, one status code per
  * kind of failure, a body limit, and commands that answer with the record they changed so the panel never guesses.
  */
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { IncomingMessage, IncomingHttpHeaders, ServerResponse } from 'node:http'
 import { UserError } from '../core/errors.ts'
 import type { Runtime } from './runtime.ts'
@@ -19,13 +22,21 @@ import type { Reply } from '../core/replies.ts'
  * here instead of quietly changing the contract the panel reads.
  */
 type ApiResult = ReturnType<Views[keyof Views]>
-  | { paused: boolean } | { queued: boolean } | { dropped: boolean } | { asked: boolean }
+  | { paused: boolean } | { queued: boolean } | { dropped: boolean } | { asked: boolean } | { retried: boolean }
   | { revision: number; policyVersion: string } | { triggerId: string } | { ok: true }
   | { received: 'stored' | 'duplicate' | 'filtered' | 'ignored' }
   | { closed: boolean; outcome: 'merged' | 'closed' }
-  | Decision | Ticket | Reply | void
+  | Decision | Ticket | Reply | { text: string } | void
 
 const MAX_BODY = 256 * 1024
+/** The panel is self-contained; these headers keep a local control surface from becoming an injection or framing target. */
+const SECURITY_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'no-referrer',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+  'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+} as const
 
 class HttpError extends Error {
   readonly status: number
@@ -37,11 +48,11 @@ class HttpError extends Error {
 
 const json = (response: ServerResponse, status: number, body: ApiResult | { error: string; code?: string }): void => {
   const text = JSON.stringify(body)
-  response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+  response.writeHead(status, { ...SECURITY_HEADERS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
   response.end(text)
 }
 
-const readBody = async (request: IncomingMessage): Promise<Record<string, unknown>> => {
+const readBody = async (request: IncomingMessage): Promise<{ body: Record<string, unknown>; raw: string }> => {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of request) {
@@ -49,11 +60,12 @@ const readBody = async (request: IncomingMessage): Promise<Record<string, unknow
     if (size > MAX_BODY) throw new HttpError(413, 'Request body is too large')
     chunks.push(chunk as Buffer)
   }
-  if (!chunks.length) return {}
+  if (!chunks.length) return { body: {}, raw: '' }
+  const raw = Buffer.concat(chunks).toString('utf8')
   try {
-    const value = JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
+    const value = JSON.parse(raw) as unknown
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('not an object')
-    return value as Record<string, unknown>
+    return { body: value as Record<string, unknown>, raw }
   } catch {
     throw new HttpError(400, 'Request body must be a JSON object')
   }
@@ -89,7 +101,7 @@ export function createApi(runtime: Runtime) {
   const views: Views = createViews(runtime)
   const engine = runtime.engine
 
-  const post = async (path: string, body: Record<string, unknown>, raw: IncomingHttpHeaders): Promise<ApiResult> => {
+  const post = async (path: string, body: Record<string, unknown>, raw: IncomingHttpHeaders, rawBody: string): Promise<ApiResult> => {
     /** Header names lowercased, and a repeated header collapsed to its first value: what a kind's `ingest` expects. */
     const headers: Record<string, string | undefined> = {}
     for (const [key, value] of Object.entries(raw)) headers[key.toLowerCase()] = Array.isArray(value) ? value[0] : value
@@ -104,7 +116,7 @@ export function createApi(runtime: Runtime) {
         const sourceId = decodeURIComponent(match[1]!)
         if (!runtime.registry.instance(sourceId)) throw new HttpError(404, `Unknown Source ${sourceId}`)
         try {
-          const received = await runtime.registry.ingest(sourceId, { payload: body, headers })
+          const received = await runtime.registry.ingest(sourceId, { payload: body, headers, rawBody })
           // An event is the moment to run the clock, so the candidate appears without waiting for the timer.
           runtime.passes.wake()
           return { received }
@@ -163,6 +175,8 @@ export function createApi(runtime: Runtime) {
       }],
       [/^\/api\/tickets\/([^/]+)\/status$/, match => ({ asked: engine.requestStatus(decodeURIComponent(match[1]!)) })],
       [/^\/api\/tickets\/([^/]+)\/note$/, match => engine.note(decodeURIComponent(match[1]!), str(body.text, 'text', 2000))],
+      [/^\/api\/tickets\/([^/]+)\/answer$/, match => engine.answer(decodeURIComponent(match[1]!), str(body.text, 'text', LIMITS.chatMessage))],
+      [/^\/api\/receipts\/([^/]+)\/retry$/, match => ({ retried: runtime.outbox.retry(decodeURIComponent(match[1]!)) })],
       [/^\/api\/tickets\/([^/]+)\/reply$/, match => engine.reply({
         purpose: str(body.purpose, 'purpose', 20) as 'answer' | 'result' | 'attention',
         ticketId: decodeURIComponent(match[1]!),
@@ -189,14 +203,23 @@ export function createApi(runtime: Runtime) {
     throw new HttpError(404, 'Unknown route')
   }
 
+  const page = (query: URLSearchParams): { limit: number; offset: number } => {
+    const rawLimit = Number(query.get('limit') ?? 100)
+    const rawOffset = Number(query.get('offset') ?? 0)
+    return {
+      limit: Number.isInteger(rawLimit) ? Math.min(1000, Math.max(1, rawLimit)) : 100,
+      offset: Number.isInteger(rawOffset) ? Math.max(0, rawOffset) : 0,
+    }
+  }
+
   const get = (path: string, query: URLSearchParams): ApiResult => {
     if (path === '/api/state') return views.state()
     if (path === '/api/health') return views.health()
     if (path === '/api/overview') return views.overview()
     if (path === '/api/sources') return views.sources()
-    if (path === '/api/threads') return views.threads((query.get('filter') ?? 'all') as 'all')
-    if (path === '/api/decisions') return views.decisions((query.get('filter') ?? 'all') as 'all')
-    if (path === '/api/tickets') return views.tickets((query.get('filter') ?? 'open') as 'open')
+    if (path === '/api/threads') { const at = page(query); return views.threads((query.get('filter') ?? 'all') as 'all', at.limit, at.offset) }
+    if (path === '/api/decisions') { const at = page(query); return views.decisions((query.get('filter') ?? 'all') as 'all', at.limit, at.offset) }
+    if (path === '/api/tickets') { const at = page(query); return views.tickets((query.get('filter') ?? 'open') as 'open', at.limit, at.offset) }
     if (path === '/api/settings') return views.settings()
     if (path === '/api/settings/history') return views.history()
     if (path === '/api/search') return views.search(query.get('q') ?? '')
@@ -211,6 +234,17 @@ export function createApi(runtime: Runtime) {
       const view = views.thread(key)
       if (!view.ref) throw new HttpError(404, 'Unknown thread')
       return view
+    }
+    const result = path.match(/^\/api\/tickets\/([^/]+)\/result$/)
+    if (result) {
+      const ticket = runtime.store.tickets.get(decodeURIComponent(result[1]!))
+      if (!ticket?.execution) throw new HttpError(404, 'Unknown ticket or no execution directory')
+      try {
+        const text = readFileSync(join(ticket.execution.directory, 'RESULT.md'), 'utf8')
+        return { text: text.slice(0, 256 * 1024) }
+      } catch {
+        throw new HttpError(404, 'This ticket has no RESULT.md yet')
+      }
     }
     const ticket = path.match(/^\/api\/tickets\/([^/]+)$/)
     if (ticket) {
@@ -228,13 +262,30 @@ export function createApi(runtime: Runtime) {
     try {
       guard(request)
       if (url.pathname === '/api/healthz') { json(response, 200, { ok: true }); return true }
+      if (url.pathname === '/api/backup' && request.method === 'GET') {
+        const directory = mkdtempSync(join(tmpdir(), 'superagent-backup-'))
+        const file = join(directory, 'superagent.sqlite')
+        try {
+          runtime.store.backup(file)
+          response.writeHead(200, {
+            ...SECURITY_HEADERS,
+            'content-type': 'application/vnd.sqlite3',
+            'content-disposition': `attachment; filename="superagent-${new Date().toISOString().slice(0, 10)}.sqlite"`,
+            'cache-control': 'no-store',
+          })
+          response.end(readFileSync(file))
+        } finally {
+          rmSync(directory, { recursive: true, force: true })
+        }
+        return true
+      }
       if (request.method === 'GET') {
         json(response, 200, get(url.pathname, url.searchParams))
         return true
       }
       if (request.method === 'POST') {
-        const body = await readBody(request)
-        json(response, 200, await post(url.pathname, body, request.headers))
+        const parsed = await readBody(request)
+        json(response, 200, await post(url.pathname, parsed.body, request.headers, parsed.raw))
         return true
       }
       throw new HttpError(405, 'Only GET and POST are supported')

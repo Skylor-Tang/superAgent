@@ -278,7 +278,7 @@ diff <(ls /path/to/dsh-proto/src/core) <(ls src/core)
 | 1.1 `git init` + tag | 已做 | tag `v0.1.0-repro`；之后每项一个 commit |
 | 1.2 CI 三连 | 已做 | `.github/workflows/check.yml`；`npm run check` 现在含 `tsc --noEmit` |
 | 2.1 `workerCommand` 后端 | 已做 | `bin/worker-agent`；`tests/worker.spec.ts` 6 项，含一次真端到端 |
-| 2.2 真 Source（GitHub） | 已做 | `src/app/sources/github.ts`；`tests/github.spec.ts` 6 项，含「Issue → 工单 → 回到该 Issue 留评论」 |
+| 2.2 真 Source（GitHub） | 已做 | `src/app/sources/github.ts`；`tests/github.spec.ts` 8 项，含「Issue → 工单 → 回到该 Issue 留评论」 |
 | 2.3 CLI | 已做 | `bin/sa`，14 条命令（含 `sa mode auto`，否则闭环走不完） |
 | 3.1 四个死限额 | 已做 | `tests/limits.spec.ts` 4 项 |
 | 3.2 extra 槽位 | 已做 | `slotOpen()`；`tests/slots.spec.ts` 2 项，含真 Runtime 端到端 |
@@ -334,12 +334,12 @@ worker 那条**没有超时**、429 与错误信息全靠自己拼。现在两�
 | 域层继续校验模型输出 | schema 只管形状；"每条启用规则恰好判一次"仍由域层拒绝（这次实测就拒过一次） |
 | `ASSESS_SCHEMA` 的 `as unknown as` 收成具名常量 | `as const` 是深度只读，SDK 要可变 `Record`；cast 只擦掉 `readonly`，附 `SAFETY:` 说明 |
 
-**没有替换的**：GitHub（`@octokit` 未引入，`X-Hub-Signature-256` 签名校验仍是生产缺口）、hook sink、
+**没有替换的**：GitHub 官方 SDK（`@octokit` 未引入；`X-Hub-Signature-256` 已在 webhook 入口校验）、hook sink、
 面板与 CLI 的 `fetch` 封装。它们都不涉及模型协议，换库收益低。
 
 **代价**：打破了"零运行时依赖"的定位，README 已如实改写。
 
-**证据**：88 个测试全绿（stub provider 驱动的是 SDK 路径，不是旧的手写路径）；真实网关端到端跑通——研判判出
+**证据**：98 个测试全绿（stub provider 驱动的是 SDK 路径，不是旧的手写路径）；真实网关端到端跑通——研判判出
 accept 并给了中文理由，worker（GLM）改了演示仓库第 9 行、自己 `grep` 确认后写报告，`git diff` 为 1 增 1 删。
 
 ## 12. Source 的默认配置由 kind 自己给出
@@ -359,7 +359,7 @@ accept 并给了中文理由，worker（GLM）改了演示仓库第 9 行、自�
 
 `seed()` 现在只管 policy / eval / executor；三个 Source 的 24 行字面量删掉了。
 
-**证据** `tests/sources.spec.ts` 4 项：每个已注册 kind 的默认值自身必须能通过自己的 `validate`、并至少给出一个接收范围；
+**证据** `tests/sources.spec.ts` 5 项：每个已注册 kind 的默认值自身必须能通过自己的 `validate`、并至少给出一个接收范围；
 删掉 `source:github` 块后重启必须把它补回来且 `problem` 为空；已配置的块重启后不被覆盖。
 第 2 项在去掉 `ensureSourceBlocks()` 调用时会失败（已验证）。
 
@@ -387,7 +387,7 @@ accept 并给了中文理由，worker（GLM）改了演示仓库第 9 行、自�
 
 **证据** `tests/assessor.spec.ts` 5 项：漏判 → 恰好两次调用、第二次带抱怨、用的是修正后的答案；始终漏判 → 恰好两次调用、
 记 `unavailable`、效果队列清空（不再重试）；提供方失败 → 一个决定都不记、效果仍在队列里；以及线级检查——请求体的
-`minItems`/`enum` 只含启用规则，第一次没有 `repair`、第二次有。88 个测试全绿。
+`minItems`/`enum` 只含启用规则，第一次没有 `repair`、第二次有。98 个测试全绿。
 
 **第四类，实测时才暴露**：`engine.decide` 自己也会抛 `UserError` ——「这个 Eval 已经结束，或被更新的 Eval 顶替」。
 它不是提供方故障，也不会因为重试而改变，但按上面的分类会被当成临时失败反复重试（健康里那条

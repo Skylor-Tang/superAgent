@@ -250,6 +250,8 @@ export type TicketInput =
   /** A person's message on one of its Threads resumed the ended Ticket under its unchanged Mandate. */
   | { id: string; kind: 'resumed'; triggerId: string; at: string }
   | { id: string; kind: 'text'; text: string; at: string }
+  /** A person's answer to the worker's open question; it is human input, so it lifts `waitsForPerson`. */
+  | { id: string; kind: 'answer'; text: string; at: string; human: true }
   /** A fact the main Session gave the Ticket from other work: context, which asks for nothing and grants nothing. */
   | { id: string; kind: 'note'; text: string; at: string }
 
@@ -352,5 +354,6 @@ export function readUntil(ticket: Pick<Ticket, 'assignments'>, progress = true):
 export function waitsForPerson(ticket: Ticket): boolean {
   const report = latestAssignment(ticket)?.report
   if (report?.state !== 'blocked' && report?.state !== 'failed') return false
-  return !ticket.inputs.some(input => input.kind === 'trigger' && input.human && !input.context && input.at > report.at)
+  return !ticket.inputs.some(input =>
+    (input.kind === 'answer' || (input.kind === 'trigger' && input.human && !input.context)) && input.at >= report.at)
 }

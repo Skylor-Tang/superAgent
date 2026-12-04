@@ -12,6 +12,7 @@ import { createServer } from 'node:http'
 import type { IncomingMessage } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createHmac } from 'node:crypto'
 import { heuristicJudge } from '../src/app/assessor.ts'
 import { githubSource } from '../src/app/sources/github.ts'
 import { Runtime } from '../src/app/runtime.ts'
@@ -159,6 +160,18 @@ test('each entry point maps to its row, and an event nobody asked for is ignored
   })
 })
 
+test('repository casing is normalized, and a delivery id is required for deduplication', async () => {
+  await withRuntime('https://api.github.com', async runtime => {
+    const payload = { ...issue('@superagent 修复 README'), repository: { full_name: 'Acme/Web', default_branch: 'main' } }
+    assert.equal(await runtime.registry.ingest('github', {
+      payload, headers: { 'x-github-event': 'issues' },
+    }), 'ignored', 'without a delivery id a redelivery cannot be recognized')
+    assert.equal(await runtime.registry.ingest('github', {
+      payload, headers: { 'x-github-event': 'issues', 'x-github-delivery': 'case-1' },
+    }), 'stored', 'GitHub repository names are matched case-insensitively')
+  })
+})
+
 test('a reply becomes a comment on the issue it came from, and a CI thread takes none', async () => {
   const api = await stubApi()
   try {
@@ -216,6 +229,42 @@ test('a retry finds its marker on a later comment page', async () => {
       assert.equal(api.calls.filter(call => call.method === 'POST').length, 0, 'the marker on page two prevented a second post')
       const pages = api.calls.filter(call => call.method === 'GET').map(call => new URL(call.path, 'http://stub').searchParams.get('page'))
       assert.deepEqual(pages, ['1', '2'])
+    })
+  } finally {
+    await api.close()
+  }
+})
+
+test('a configured webhook secret is enforced, and another repository is ignored', async () => {
+  const api = await stubApi()
+  try {
+    await withRuntime(api.base, async runtime => {
+      const config = runtime.settings.current().sources.github!.config
+      runtime.settings.save('source:github', {
+        enabled: true,
+        config: { ...config, webhookSecret: 'hook-secret' },
+      }, runtime.settings.revision(), 'tool')
+
+      const payload = issue('@superagent README.md 里的错别字请修复')
+      const rawBody = JSON.stringify(payload)
+      const signature = `sha256=${createHmac('sha256', 'hook-secret').update(rawBody).digest('hex')}`
+      assert.equal(await runtime.registry.ingest('github', {
+        payload, rawBody, headers: { 'x-github-event': 'issues', 'x-github-delivery': 'signed-1', 'x-hub-signature-256': signature },
+      }), 'stored')
+
+      await assert.rejects(() => runtime.registry.ingest('github', {
+        payload, rawBody, headers: { 'x-github-event': 'issues', 'x-github-delivery': 'forged', 'x-hub-signature-256': 'sha256=bad' },
+      }), /signature is invalid/)
+      assert.equal(runtime.store.triggers.get('github-forged'), undefined, 'a forged event creates no Trigger')
+
+      const other = { ...issue('@superagent 别的仓库', 8), repository: { full_name: 'other/repo', default_branch: 'main' } }
+      const otherRaw = JSON.stringify(other)
+      const otherSignature = `sha256=${createHmac('sha256', 'hook-secret').update(otherRaw).digest('hex')}`
+      assert.equal(await runtime.registry.ingest('github', {
+        payload: other, rawBody: otherRaw,
+        headers: { 'x-github-event': 'issues', 'x-github-delivery': 'other-repo', 'x-hub-signature-256': otherSignature },
+      }), 'ignored')
+      assert.equal(runtime.store.triggers.get('github-other-repo'), undefined)
     })
   } finally {
     await api.close()

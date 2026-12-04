@@ -5,7 +5,7 @@
 原仓库 [deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype) 是 DeepSeek Harness 的插件，
 依赖一个闭源宿主。这里把它的**领域规则**完整复现成一个可以真正跑起来、点得动、读得懂的单进程系统：
 一个运行时依赖（官方 `openai` SDK，只用于研判与 worker 的模型调用）、Node 原生 `node:sqlite` 与原生 HTTP、
-88 个测试、一个六页的控制台。
+98 个测试、一个六页的控制台。
 
 ![总览](docs/shots/overview.png)
 
@@ -92,7 +92,7 @@ src/app/           适配层：Store / Effects / Outbox / Registry / Sources / A
   executor.ts      worker：目录、准备命令、报告、review 线程
   sources/         forum（内建对话）+ hook（Webhook）+ github（Issue/PR/评论/CI），都是真正的 Source
 src/web/           React 控制台（六个页面、一套设计变量）
-tests/             88 个测试：领域规则 + 端到端闭环
+tests/             98 个测试：领域规则 + 端到端闭环
 docs/              核心思想解读、复现对照、截图
 DESIGN.md          面板的设计变量与规则
 ```
@@ -153,13 +153,8 @@ SUPERAGENT_LLM_MODEL=deepseek-reasoner /绝对路径/bin/worker-agent
 不是英文模式下才发见的空白。六个页面全部迁完；`tests/locales.spec.ts` 会扫一面板源码，
 哪一行在英文模式下还会出中文，它直接报出行号。
 
-英文模式下仍会是中文的只有三类，都是有意的：
-
-| 仍是中文 | 为什么 |
-| --- | --- |
-| 工单标题、消息原文、房间名、worker 摘要 | 这些是**数据**：人写的话、或服务端写进工单的事实 |
-| 决定的理由、阶段名称、规则命中、推断候选 | **领域术语表**（`ui.tsx`）：这个系统在讲自己的概念，两种语言就会有两套词汇 |
-| 左下角开关自己的 `中文` | 语言用**自己的文字**自称 |
+英文模式下仍会是中文的只有**数据**：工单标题、消息原文、房间名、worker 摘要，以及人写的规则名称/说明。
+阶段、决定、理由代码、事件、规则命中与准入值都在 `src/web/ui.tsx` 的领域词表里随界面语言切换；左下角开关用语言自己的文字自称。
 
 接口本来就发 `Localized {zh,en}` 的值（来源标题、设置字段名）走 `pick()`，跟着当前语言变。
 
@@ -185,18 +180,19 @@ GitHub 实例默认关闭，因为写回需要凭据。开启它的四步，全�
 2. 打开需要的入口：新 Issue / 新 PR / 评论 / 默认分支 CI。没打开的入口连 Trigger 都不会产生。
 3. 填一个 token（只需 `issues:write`）；留空则回复进入等待，而不是失败。
 4. 在 GitHub 仓库设置里把 webhook 指向 `POST /api/sources/github/events`，选这四种事件。
+5. 可在 GitHub 实例里填 **Webhook 密钥**；填了以后每个事件都必须带合法的 `X-Hub-Signature-256`，否则请求被拒。
 
 入站事件按 GitHub 的 delivery id 去重，所以重投一次 webhook 不会多一张工单；出站把结果作为评论发回它
 原来所在的 Issue/PR，CI 线程没有评论框，回复直接记 `gone`。两种判断由 Source 自己做：默认分支以外的 CI
 不读，跑通的 CI 也不读（绿的构建不提任何请求）。
 
-> 本地按 `localhost` 守卫，真实 webhook 需要隧道或反向代理；生产部署时要给这个入口加签名校验
-> （`X-Hub-Signature-256`）再把守卫放宽。
+> 本地按 `localhost` 守卫，真实 webhook 需要隧道或反向代理。设置 Webhook 密钥后签名校验生效；
+> 公网部署还应把 `localhost` 守卫换成你的接入层鉴权。
 
 ## 验证
 
 ```bash
-npm test        # 88 个测试
+npm test        # 98 个测试
 npx tsc --noEmit
 npm run web:build
 ```

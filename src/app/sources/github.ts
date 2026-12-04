@@ -9,6 +9,7 @@
  * row it maps to is switched on, and a completed CI run is only read when it did not pass — a green build asks for
  * nothing, and turning every green build into a Trigger would make the Eval queue a log file.
  */
+import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { ScopeResult } from '../../core/ports.ts'
 import type { SourceKind } from './kind.ts'
 import { sourceFetch } from './network.ts'
@@ -24,6 +25,8 @@ export interface GithubConfig {
   agent: string
   /** A token for the write side: without one, replies wait instead of failing. */
   token: string
+  /** The GitHub webhook secret; when set, every event must carry a valid X-Hub-Signature-256. */
+  webhookSecret: string
   /** `https://api.github.com`; a test points this at its own server. */
   apiBase: string
   rows: Record<GithubRow, boolean>
@@ -56,6 +59,7 @@ const validate = (raw: unknown): Record<string, unknown> => {
     repo: value.repo,
     agent,
     token: typeof value.token === 'string' ? value.token : '',
+    webhookSecret: typeof value.webhookSecret === 'string' ? value.webhookSecret : '',
     apiBase,
     rows: { issue: !!rows.issue, pr: !!rows.pr, comment: !!rows.comment, ci: !!rows.ci },
   }
@@ -162,6 +166,8 @@ export const githubSource: SourceKind = {
       hint: { zh: '消息里 @ 到它才算点名', en: 'A message is addressed when it mentions this handle' } },
     { key: 'token', label: { zh: 'Token', en: 'Token' }, type: 'text', secret: true, advanced: true,
       hint: { zh: '只用于发评论；留空则回复进入等待', en: 'Only used to post comments; empty means replies wait' } },
+    { key: 'webhookSecret', label: { zh: 'Webhook 密钥', en: 'Webhook secret' }, type: 'text', secret: true, advanced: true,
+      hint: { zh: '设置后，每个事件都必须带合法的 X-Hub-Signature-256', en: 'When set, every event must carry a valid X-Hub-Signature-256' } },
     { key: 'apiBase', label: { zh: 'API 地址', en: 'API base' }, type: 'text', advanced: true, placeholder: 'https://api.github.com' },
     { key: 'rows', label: { zh: '入口', en: 'Entry points' }, type: 'rows', rows: [
       { key: 'issue', label: { zh: '新 Issue', en: 'New issue' }, type: 'switch' },
@@ -175,7 +181,7 @@ export const githubSource: SourceKind = {
   defaults: () => ({
     enabled: false,
     config: {
-      kind: 'github', repo: 'owner/name', agent: 'superagent', token: '', apiBase: 'https://api.github.com',
+      kind: 'github', repo: 'owner/name', agent: 'superagent', token: '', webhookSecret: '', apiBase: 'https://api.github.com',
       rows: { issue: true, pr: true, comment: true, ci: true },
     },
   }),
@@ -197,10 +203,25 @@ export const githubSource: SourceKind = {
    */
   async ingest(ctx, config, event) {
     const settings = asConfig(config)
+    // A configured secret is enforced before parsing anything: an unsigned or forged event is refused, not half-read.
+    if (settings.webhookSecret) {
+      if (!event.rawBody) throw new Error('github webhook signature requires the raw request body')
+      const signature = str(event.headers['x-hub-signature-256'])
+      const expected = `sha256=${createHmac('sha256', settings.webhookSecret).update(event.rawBody).digest('hex')}`
+      const actual = Buffer.from(signature)
+      const wanted = Buffer.from(expected)
+      if (actual.length !== wanted.length || !timingSafeEqual(actual, wanted)) throw new Error('github webhook signature is invalid')
+    }
+    // A webhook from another repository is not this instance's event, even if it reached the endpoint.
+    const repository = str(record(event.payload.repository).full_name)
+    if (repository && repository.toLowerCase() !== settings.repo.toLowerCase()) return 'ignored'
     const incoming = read(str(event.headers['x-github-event']), event.payload)
     if (!incoming) return 'ignored'
     if (!settings.rows[incoming.row]) return 'ignored'
-    const delivery = str(event.headers['x-github-delivery']) || `${incoming.thread}-${incoming.at}`
+    const delivery = str(event.headers['x-github-delivery'])
+    // Without GitHub's delivery id a redelivery cannot be recognised; inventing a time-based key would create a ticket on
+    // every retry. Fail closed instead of pretending the event is unique.
+    if (!delivery) return 'ignored'
     const mentioned = new RegExp(`@${settings.agent}(?![\\w.-])`).test(incoming.text)
     return ctx.receive({
       id: `${ctx.id}-${delivery}`,

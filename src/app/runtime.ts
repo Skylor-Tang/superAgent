@@ -38,7 +38,6 @@ export interface RuntimeOptions {
   now?: () => string
 }
 
-export interface RuntimeEvent { type: DomainEvent['type']; at: string; data: unknown }
 type RoutePayload = { triggerId: string }
 
 export class Runtime {
@@ -60,8 +59,6 @@ export class Runtime {
   private judgeCache?: { key: string; judge: Judge }
   /** The prompt files this process reads, and where each came from. */
   readonly prompts: PromptState
-  /** The last events the Engine emitted, for the panel's activity strip. Bounded, and lost on restart by design. */
-  readonly events: RuntimeEvent[] = []
   private started = false
   private stopping?: Promise<void>
 
@@ -167,8 +164,7 @@ export class Runtime {
   }
 
   private onEvent(event: DomainEvent): void {
-    this.events.push({ type: event.type, at: event.at, data: event.data })
-    if (this.events.length > 200) this.events.shift()
+    this.store.events.append({ type: event.type, at: event.at, data: event.data })
     // The effect row is written in the same transaction as the Trigger; a rollback removes it, and a commit makes routing
     // survive a restart.
     if (event.type === 'trigger.received') {

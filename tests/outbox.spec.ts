@@ -117,6 +117,15 @@ test('a failed reply is visible, and later messages stop waiting after three att
   })
 })
 
+test('a pending receipt can be given a fresh attempt immediately', async () => {
+  await harness(() => 'sent', async ({ outbox, store, effects }) => {
+    outbox.send(message('retry-me'))
+    assert.equal(outbox.retry('retry-me'), true, 'a pending message can be retried now')
+    assert.equal(outbox.retry('missing'), false, 'nothing else is retried')
+    await drainUntil(effects, () => store.receipt('retry-me')?.status === 'sent', 'the manual retry')
+  })
+})
+
 test('a message that has waited too long takes its own turn instead of hanging behind a stuck one', async () => {
   await harness(id => id === 'head' ? 'waiting' : 'sent', async ({ outbox, store, effects }) => {
     // The head can never go out: the Source answers `waiting`, which defers it without counting a failure.

@@ -75,6 +75,8 @@ export interface SourceKind {
   ingest?(ctx: SourceContext, config: Record<string, unknown>, event: {
     payload: Record<string, unknown>
     headers: Record<string, string | undefined>
+    /** The exact request body, for a kind that verifies a webhook signature. */
+    rawBody?: string
   }): Promise<'stored' | 'duplicate' | 'filtered' | 'ignored'>
   /** When the kind closed a Thread, if it keeps that fact. */
   closed?(ctx: SourceContext, thread: string): { at: string; outcome: 'merged' | 'closed' } | undefined
