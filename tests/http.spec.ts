@@ -120,6 +120,15 @@ test('a disabled Source refuses a panel post', async () => {
   })
 })
 
+test('a malformed percent escape is a 400, not an internal error', async () => {
+  await withApi(async base => {
+    const response = await fetch(`${base}/api/tickets/%E0%A4%A`)
+    assert.equal(response.status, 400)
+    const body = await response.json() as { error?: string }
+    assert.match(body.error ?? '', /Malformed URL encoding/)
+  })
+})
+
 test('an unknown Source is a 404, not an internal error', async () => {
   await withApi(async base => {
     const event = await post(base, '/api/sources/missing/events', {})

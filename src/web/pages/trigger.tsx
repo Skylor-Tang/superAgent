@@ -16,13 +16,23 @@ export function TriggerPage({ param, go, notify }: PageProps) {
   const [selected, setSelected] = useState<string | undefined>(param)
   const [confirmUnsubscribe, setConfirmUnsubscribe] = useState(false)
 
-  useEffect(() => { setSelected(param) }, [param])
+  useEffect(() => {
+    setSelected(param)
+    if (param && window.matchMedia('(max-width: 860px)').matches) {
+      window.setTimeout(() => document.getElementById('thread-detail')?.scrollIntoView({ block: 'start' }), 0)
+    }
+  }, [param])
   useEffect(() => {
     if (!selected && threads.data?.items[0]) setSelected(threads.data.items[0].key)
   }, [threads.data, selected])
 
   const detail = useQuery(
     () => selected ? api.thread(selected) : Promise.resolve(undefined), [selected], 3_000)
+
+  useEffect(() => {
+    if (!param || detail.data?.key !== param || !window.matchMedia('(max-width: 860px)').matches) return
+    document.getElementById('thread-detail')?.scrollIntoView({ block: 'start' })
+  }, [param, detail.data?.key])
 
   /** A Trigger's row combines the event and what the domain did with it, because the second half is the answer. */
   const disposition = (trigger: TriggerRow): { label: string; tone?: 'teal' | 'orange' | 'amber' | 'red' | 'line' } => {

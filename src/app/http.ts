@@ -308,6 +308,10 @@ export function createApi(runtime: Runtime) {
         json(response, error.status, { error: error.message })
         return true
       }
+      if (error instanceof URIError) {
+        json(response, 400, { error: 'Malformed URL encoding' })
+        return true
+      }
       json(response, 500, { error: error instanceof Error ? error.message : String(error) })
       return true
     }

@@ -1,0 +1,9 @@
+node_modules
+dist
+.superagent
+.git
+.gitignore
+docs
+tests
+*.log
+.DS_Store

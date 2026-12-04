@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { writeFileSync } from 'node:fs'
 /**
  * `sa` — the panel's commands as a terminal, so a supervisor never has to write curl.
  *
@@ -246,6 +247,33 @@ const commands: Record<string, () => Promise<void>> = {
     const payload = await call('GET', `/api/search?q=${encodeURIComponent(query)}`)
     out(payload, (value: unknown) => JSON.stringify(value, null, 2))
   },
+
+  async result() {
+    const id = need(parsed.rest[0], 'a ticket id')
+    const payload = await call('GET', `/api/tickets/${encodeURIComponent(id)}/result`) as { text: string }
+    if (json) { console.log(JSON.stringify(payload, null, 2)); return }
+    process.stdout.write(payload.text)
+  },
+
+  async backup() {
+    const file = parsed.rest[0] ?? `superagent-backup-${new Date().toISOString().slice(0, 10)}.sqlite`
+    const response = await fetch(`${base}/api/backup`)
+    if (!response.ok) throw new Error(`${response.status} ${(await response.text()).slice(0, 300)}`)
+    const bytes = Buffer.from(await response.arrayBuffer())
+    writeFileSync(file, bytes)
+    console.log(`wrote ${file} (${bytes.length} bytes)`)
+  },
+
+  async 'test-llm'() {
+    const role = parsed.rest[0] ?? 'judge'
+    if (role !== 'judge' && role !== 'worker') throw new Error('test-llm takes judge or worker')
+    const result = await call('POST', '/api/llm/test', { role }) as { ok: boolean; model: string; from: string; latencyMs?: number; error?: string }
+    if (json) console.log(JSON.stringify(result, null, 2))
+    else console.log(result.ok
+      ? `ok  ${result.model}  ${result.from}  ${result.latencyMs ?? 0} ms`
+      : `FAIL ${result.model}  ${result.from}\n${result.error ?? 'unknown provider error'}`)
+    if (!result.ok) process.exitCode = 1
+  },
 }
 
 const help = `sa — superagent from the terminal. API at ${base} (SUPERAGENT_URL to change it).
@@ -264,6 +292,9 @@ const help = `sa — superagent from the terminal. API at ${base} (SUPERAGENT_UR
   sa pause [on|off]
   sa mode auto|observe
   sa search <query>
+  sa result <id>                print the ticket's RESULT.md
+  sa backup [file]              write a consistent SQLite snapshot
+  sa test-llm [judge|worker]    one round trip to the saved endpoint
 
   --json                        print the API's payload instead of the panel's lines`
 

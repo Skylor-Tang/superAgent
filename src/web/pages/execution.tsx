@@ -79,11 +79,11 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
   return (
     <>
       <div className="grid cols-4">
-        <Metric k={t('ex.metric.person')} tone={counts.person ? 'attention' : undefined} active={filter === 'person'} v={counts.person}
+        <Metric k={t('ex.metric.person')} tone={counts.person ? 'attention' : undefined} active={filter === 'person'} v={open.data ? counts.person : '—'}
           f={t('ex.metric.person.foot')} onClick={() => setFilter('person')} />
-        <Metric k={t('ex.metric.queued')} active={filter === 'pending'} v={counts.queued} f={t('ex.metric.queued.foot')} onClick={() => setFilter('pending')} />
-        <Metric k={t('ex.metric.working')} active={filter === 'working'} v={counts.working} f={t('ex.metric.working.foot')} onClick={() => setFilter('working')} />
-        <Metric k={t('ex.metric.ended')} active={filter === 'ended'} v={ended.data?.total ?? 0} f={t('ex.metric.ended.foot')} onClick={() => setFilter('ended')} />
+        <Metric k={t('ex.metric.queued')} active={filter === 'pending'} v={open.data ? counts.queued : '—'} f={t('ex.metric.queued.foot')} onClick={() => setFilter('pending')} />
+        <Metric k={t('ex.metric.working')} active={filter === 'working'} v={open.data ? counts.working : '—'} f={t('ex.metric.working.foot')} onClick={() => setFilter('working')} />
+        <Metric k={t('ex.metric.ended')} active={filter === 'ended'} v={ended.data?.total ?? '—'} f={t('ex.metric.ended.foot')} onClick={() => setFilter('ended')} />
       </div>
 
       <Card>
@@ -113,7 +113,7 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
           }
         />
         <div className="card-body tight scroll-x">
-          {tickets.error ? <LoadError message={tickets.error} onRetry={tickets.reload} /> : !tickets.data?.items.length ? (
+          {tickets.error ? <LoadError message={tickets.error} onRetry={tickets.reload} /> : tickets.loading && !tickets.data ? <div className="loading">{t('ex.loading')}</div> : !tickets.data?.items.length ? (
             <Empty title={t('ex.empty.tickets')} hint={t('ex.empty.tickets.hint')} />
           ) : (
             <table className="rows responsive">
@@ -170,7 +170,7 @@ export function ExecutionPage({ param, go, notify, state }: PageProps) {
           <span className="faint" style={{ fontSize: 11 }}>{t('tg.count', { count: ended.data?.total ?? 0 })}</span>
         } />
         <div className="card-body tight scroll-x">
-          {ended.error ? <LoadError message={ended.error} onRetry={ended.reload} /> : !ended.data?.items.length ? <Empty title={t('ex.ended.empty')} /> : (
+          {ended.error ? <LoadError message={ended.error} onRetry={ended.reload} /> : ended.loading && !ended.data ? <div className="loading">{t('ex.loading')}</div> : !ended.data?.items.length ? <Empty title={t('ex.ended.empty')} /> : (
             <table className="rows responsive">
               <thead>
                 <tr>

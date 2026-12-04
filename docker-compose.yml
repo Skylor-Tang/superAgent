@@ -1,0 +1,15 @@
+services:
+  superagent:
+    build: .
+    ports:
+      # Keep the control surface on this machine only. Put a real authenticated proxy in front before widening it.
+      - "127.0.0.1:8787:8787"
+    environment:
+      HOST: 0.0.0.0
+      SUPERAGENT_STATE_DIR: /data
+    volumes:
+      - superagent-state:/data
+    restart: unless-stopped
+
+volumes:
+  superagent-state:

@@ -176,15 +176,17 @@ export function useDomain(): Domain {
   const { lang } = useLocale()
   const terms = DOMAIN[lang]
   const punct = lang === 'zh' ? { join: '；', open: '（', close: '）' } : { join: '; ', open: ' (', close: ')' }
+  // The built-in judge writes prose, not a code. It is deliberately the only free-text producer; word its fixed
+  // sentence in English too instead of leaving Chinese copy in an English panel.
+  const heuristic = (reason: string): string => {
+    if (lang !== 'en' || !reason.startsWith('启发式判定：')) return reason
+    const implementation = reason.includes('存在实现意图') ? 'implementation intent found' : 'no implementation intent'
+    const target = reason.includes('目标明确') ? 'target is specified'
+      : reason.includes('可依既有标准恢复') ? 'target is recoverable from existing standards' : 'target is undetermined'
+    return `Heuristic: ${implementation}; ${target}${reason.includes('需要设计决策') ? '; design decision required' : ''}`
+  }
   const text = (row: { reasonCodes: string[]; reason: string }): string => {
-    // The built-in judge writes prose, not a code. It is deliberately the only free-text producer; word its fixed
-    // sentence in English too instead of leaving Chinese copy in an English panel.
-    if (lang === 'en' && row.reason.startsWith('启发式判定：')) {
-      const implementation = row.reason.includes('存在实现意图') ? 'implementation intent found' : 'no implementation intent'
-      const target = row.reason.includes('目标明确') ? 'target is specified'
-        : row.reason.includes('可依既有标准恢复') ? 'target is recoverable from existing standards' : 'target is undetermined'
-      return `Heuristic: ${implementation}; ${target}${row.reason.includes('需要设计决策') ? '; design decision required' : ''}`
-    }
+    if (lang === 'en' && row.reason.startsWith('启发式判定：')) return heuristic(row.reason)
     if (!row.reasonCodes.length || row.reasonCodes.every(code => code === 'said')) return row.reason
     const parts = row.reasonCodes.flatMap(code => {
       if (code === 'said') return [row.reason]
@@ -192,7 +194,7 @@ export function useDomain(): Domain {
       if (!base) return []
       if (code === 'observed') {
         const detail = row.reason.match(/[（(]([^）)]+)[）)]\s*$/)?.[1]
-        return [detail ? `${base}${punct.open}${detail}${punct.close}` : base]
+        return [detail ? `${base}${punct.open}${heuristic(detail)}${punct.close}` : base]
       }
       if (code === 'startedTicket' || code === 'routed') {
         const ticket = row.reason.match(/ticket\s+(\S+)/i)?.[1]
@@ -427,8 +429,8 @@ export function Drawer({ open, title, sub, onClose, actions, children }: {
             <h2>{title}</h2>
             {sub ? <div className="sub">{sub}</div> : null}
           </div>
-          <Btn className="drawer-close" variant="ghost" size="sm" onClick={onClose} title={t('common.close')} ariaLabel={t('common.close')}><Icon name="close" size={14} /></Btn>
           {actions ? <div className="drawer-actions">{actions}</div> : null}
+          <Btn className="drawer-close" variant="ghost" size="sm" onClick={onClose} title={t('common.close')} ariaLabel={t('common.close')}><Icon name="close" size={14} /></Btn>
         </header>
         <div className="drawer-body">{children}</div>
       </aside>

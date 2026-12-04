@@ -48,7 +48,7 @@ export function EvalPage({ go, notify }: PageProps) {
           }
         />
         <div className="card-body tight scroll-x">
-          {decisions.error ? <LoadError message={decisions.error} onRetry={decisions.reload} /> : !decisions.data?.items.length ? <Empty title={t('ev.empty')} hint={t('ev.empty.hint')} /> : (
+          {decisions.error ? <LoadError message={decisions.error} onRetry={decisions.reload} /> : decisions.loading && !decisions.data ? <div className="loading">{t('ev.loading')}</div> : !decisions.data?.items.length ? <Empty title={t('ev.empty')} hint={t('ev.empty.hint')} /> : (
             <table className="rows responsive">
               <thead>
                 <tr>

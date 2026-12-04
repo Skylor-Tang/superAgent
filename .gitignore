@@ -3,3 +3,5 @@ dist/
 .superagent/
 .playwright-cli/
 *.log
+
+superagent-state/

@@ -27,7 +27,8 @@ const readRoute = (): { page: PageId; param?: string } => {
   const raw = window.location.hash.replace(/^#\/?/, '')
   const [page, ...rest] = raw.split('/')
   const known = PAGES.find(item => item.id === page)?.id ?? 'overview'
-  const param = rest.length ? decodeURIComponent(rest.join('/')) : undefined
+  let param: string | undefined
+  try { param = rest.length ? decodeURIComponent(rest.join('/')) : undefined } catch { param = undefined }
   return { page: known, ...param ? { param } : {} }
 }
 

@@ -13,6 +13,7 @@ import { serveStatic } from './static.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const stateDir = process.env.SUPERAGENT_STATE_DIR ?? join(process.cwd(), '.superagent')
+const host = process.env.HOST ?? '127.0.0.1'
 const port = Number(process.env.PORT ?? 8787)
 const webRoot = process.env.SUPERAGENT_WEB_ROOT ?? join(here, '..', '..', 'dist', 'web')
 
@@ -27,10 +28,10 @@ const server = createServer((request: IncomingMessage, response: ServerResponse)
 })
 
 await runtime.start()
-server.listen(port, '127.0.0.1', () => {
+server.listen(port, host, () => {
   const judge = runtime.judgeLabel()
   console.log(`superagent · state ${stateDir}`)
-  console.log(`panel   http://127.0.0.1:${port}`)
+  console.log(`panel   http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${port}`)
   console.log(`judge   ${judge.name} (${judge.detail})`)
   console.log(`policy  ${runtime.settings.version()} · revision ${runtime.settings.revision()}`)
 })

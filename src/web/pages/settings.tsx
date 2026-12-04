@@ -162,7 +162,7 @@ function PolicyForm({ data, notify, reload }: { data: SettingsView; notify: (tex
             <div className="rule" key={rule.id}>
               <div className="head">
                 <label className="switch">
-                  <input type="checkbox" checked={rule.enabled} onChange={event => {
+                  <input type="checkbox" checked={rule.enabled} aria-label={`${t('st.rule.enabled')} ${rule.name}`} onChange={event => {
                     const rules = [...value.rules]
                     rules[index] = { ...rule, enabled: event.target.checked }
                     setValue({ ...value, rules })

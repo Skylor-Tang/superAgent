@@ -5,7 +5,7 @@
 原仓库 [deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype) 是 DeepSeek Harness 的插件，
 依赖一个闭源宿主。这里把它的**领域规则**完整复现成一个可以真正跑起来、点得动、读得懂的单进程系统：
 一个运行时依赖（官方 `openai` SDK，只用于研判与 worker 的模型调用）、Node 原生 `node:sqlite` 与原生 HTTP、
-99 个测试、一个六页的控制台。
+100 个测试、一个六页的控制台。
 
 ![总览](docs/shots/overview.png)
 
@@ -29,12 +29,21 @@ DEEPSEEK_API_KEY=...            # 或 SUPERAGENT_LLM_API_KEY + SUPERAGENT_LLM_BA
 npm start
 ```
 
-状态目录默认 `./.superagent`（`SUPERAGENT_STATE_DIR` 可改），里面一个 SQLite 文件与每个工单一个工作目录。
+状态目录默认 `./.superagent`（`SUPERAGENT_STATE_DIR` 可改），里面一个 SQLite 文件与每个工单一个工作目录。监听地址默认 `127.0.0.1`（`HOST` 可改；只有容器里才应该用 `0.0.0.0`）。
+
+### 用容器运行
+
+```bash
+docker compose up --build
+# http://127.0.0.1:8787
+```
+
+镜像只发布到本机回环地址；状态放在 Docker 命名卷 `superagent-state`（可用面板的「状态备份」导出）。容器内 `HOST=0.0.0.0` 是为了端口映射，宿主端口仍绑定在 `127.0.0.1`。**这不是带登录的多用户服务**；如果要在局域网或公网开放，请先加一层带认证的反向代理，并保持 `HOST` 的暴露面最小。
 
 ### 备份与恢复
 
 **设置 → 历史 → 状态备份** 下载的是一致性 SQLite 快照（包含 WAL 中已提交的数据，也包含密钥与工单内容，请妥善保管）。
-恢复时先停止进程，用备份替换状态目录里的 `superagent.sqlite`，并删除同目录的 `superagent.sqlite-wal` / `superagent.sqlite-shm`，再启动。
+恢复时先停止进程，用备份替换状态目录里的 `superagent.sqlite`，并删除同目录的 `superagent.sqlite-wal` / `superagent.sqlite-shm`，再启动。容器里状态在命名卷 `superagent-state`，可以 `docker cp` 取出/放回，或先导出一份。
 
 ### 不开面板也能干活：`sa`
 
@@ -47,6 +56,9 @@ npm start
 ./bin/sa ticket <id>                     # 一张工单：阶段、授权、每轮、输入
 ./bin/sa answer <id> "确认可以"
 ./bin/sa stop <id> --reason "方向不对"
+./bin/sa result <id>                    # 打印该工单的 RESULT.md
+./bin/sa backup ./backup.sqlite         # 一致性快照
+./bin/sa test-llm judge                 # 当前 AI 端点是否可用
 ```
 
 `sa` 只是 HTTP API 的一层薄封装（`SUPERAGENT_URL` 改地址，`--json` 输出原始负载），没有自己的状态，
@@ -97,7 +109,7 @@ src/app/           适配层：Store / Effects / Outbox / Registry / Sources / A
   executor.ts      worker：目录、准备命令、报告、review 线程
   sources/         forum（内建对话）+ hook（Webhook）+ github（Issue/PR/评论/CI），都是真正的 Source
 src/web/           React 控制台（六个页面、一套设计变量）
-tests/             99 个测试：领域规则 + 端到端闭环
+tests/             100 个测试：领域规则 + 端到端闭环
 docs/              核心思想解读、复现对照、截图
 DESIGN.md          面板的设计变量与规则
 ```
@@ -199,7 +211,7 @@ GitHub 实例默认关闭，因为写回需要凭据。开启它的四步，全�
 ## 验证
 
 ```bash
-npm test        # 99 个测试
+npm test        # 100 个测试
 npx tsc --noEmit
 npm run web:build
 ```

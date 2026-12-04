@@ -166,8 +166,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--focus); outline
   gap: var(--s4);
   padding: 0 22px;
   border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--canvas) 88%, white);
-  backdrop-filter: blur(6px);
+  background: color-mix(in srgb, var(--canvas) 92%, white);
 }
 .topbar h1 { font-size: 15px; margin: 0; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; }
 .topbar .lede { font-size: 12px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -493,7 +492,7 @@ input, textarea, select { min-width: 0; }
 
 .scrim {
   position: fixed; inset: 0; background: color-mix(in srgb, #0d1b16 34%, transparent);
-  backdrop-filter: blur(1.5px); z-index: 40; animation: fade 140ms var(--ease);
+  z-index: 40; animation: fade 140ms var(--ease);
 }
 .drawer {
   position: fixed; top: 0; right: 0; bottom: 0; width: min(680px, 94vw);
@@ -740,6 +739,10 @@ input, textarea, select { min-width: 0; }
   .drawer-title { flex: 1 1 100%; }
   .drawer-head .drawer-close { position: absolute; top: 12px; right: 12px; }
   .drawer-actions { flex: 1 1 100%; }
+  .drawer-body .rule.row { flex-wrap: wrap; }
+  .drawer-body .rule.row > .mono { flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+  .drawer-body .rule.row > .row { flex: 1 1 100%; flex-wrap: wrap; }
+  .drawer-body { overflow-x: hidden; }
   .savebar { flex-wrap: wrap; }
   .savebar .grow { flex: 1 0 100%; }
   .admission thead { display: none; }

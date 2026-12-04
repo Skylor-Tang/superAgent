@@ -22,6 +22,7 @@ export function SourcePage({ go, notify, param }: PageProps) {
   return (
     <>
       {sources.error ? <Card><LoadError message={sources.error} onRetry={sources.reload} /></Card> : null}
+      {sources.loading && !sources.data ? <Card><div className="loading">{t('src.loading')}</div></Card> : null}
       {sources.data?.instances.length ? (
         <div className="source-switch">
           <Segmented
@@ -249,7 +250,9 @@ function Conversation({ sourceId, enabled, notify }: { sourceId: string; enabled
           const node = list.current
           if (node) nearBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight < 80
         }}>
-          {conversation.error ? <LoadError message={conversation.error} onRetry={conversation.reload} /> : !conversation.data?.messages.length ? (
+          {conversation.error ? <LoadError message={conversation.error} onRetry={conversation.reload} /> : conversation.loading && !conversation.data ? (
+            <div className="loading">{t('src.loadingMessages')}</div>
+          ) : !conversation.data?.messages.length ? (
             <Empty title={t('src.empty.messages')} hint={t('src.empty.messages.hint')} />
           ) : null}
           {conversation.data?.messages.map(message => (

@@ -25,7 +25,13 @@ const TYPES: Record<string, string> = {
 /** Answer a static request from `root`, falling back to `index.html` for a client-side route. */
 export function serveStatic(root: string, request: IncomingMessage, response: ServerResponse): void {
   const url = new URL(request.url ?? '/', 'http://localhost')
-  const path = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, '')
+  let decoded: string
+  try { decoded = decodeURIComponent(url.pathname) } catch {
+    response.writeHead(400, { ...SECURITY_HEADERS, 'content-type': 'text/plain; charset=utf-8' })
+    response.end('Malformed URL encoding')
+    return
+  }
+  const path = normalize(decoded).replace(/^(\.\.[/\\])+/, '')
   const file = resolve(root, `.${path}`)
   const inside = file.startsWith(resolve(root))
   const target = inside && existsSync(file) && statSync(file).isFile() ? file : join(root, 'index.html')
