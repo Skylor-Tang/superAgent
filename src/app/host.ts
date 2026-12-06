@@ -9,7 +9,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createApi, json, type ApiHandler } from './http.ts'
 import { Runtime, type RuntimeOptions } from './runtime.ts'
 import { createViews } from './views.ts'
-import { ProjectStore, type ProjectAdmin, type ProjectDraft, type ProjectRecord, type ProjectSummary, type ProjectsView } from './projects.ts'
+import { ProjectStore, type ProjectAdmin, type ProjectDraft, type ProjectRecord, type ProjectSummary, type ProjectsView, type RouteEvent, type RoutedEvent } from './projects.ts'
 
 export interface ProjectHostOptions extends Omit<RuntimeOptions, 'stateDir' | 'projectRoot'> {
   baseStateDir: string
@@ -80,6 +80,55 @@ export class ProjectHost implements ProjectAdmin {
     const record = this.store.update(id, draft)
     if (draft.root !== undefined) this.runtimes.get(id)?.setProjectRoot(record.root)
     return this.summary(record)
+  }
+
+  /**
+   * Route a central webhook event to its project. A GitHub event names `repository.full_name`, which must match exactly
+   * one enabled GitHub Source; other Source kinds either name a project in `X-Superagent-Project` or have exactly one
+   * enabled instance. The target Runtime still validates its own webhook secret and deduplicates by delivery id.
+   */
+  async route(source: string, event: RouteEvent, projectHint?: string): Promise<RoutedEvent> {
+    const hint = projectHint?.trim()
+    if (hint) {
+      const runtime = this.runtimes.get(hint)
+      if (!runtime) throw new Error(`Unknown project ${hint}`)
+      const instance = runtime.registry.instances().find(item => item.enabled && (item.id === source || item.kind.id === source))
+      if (!instance) throw new Error(`Project ${hint} has no enabled ${source} Source`)
+      return this.dispatch(hint, instance.id, event)
+    }
+    const candidates: { projectId: string; sourceId: string }[] = []
+    for (const record of this.store.all()) {
+      const runtime = this.runtimes.get(record.id)
+      if (!runtime) continue
+      for (const instance of runtime.registry.instances()) {
+        if (!instance.enabled) continue
+        if (instance.id !== source && instance.kind.id !== source) continue
+        if (!this.matches(instance.kind.id, instance.config, event)) continue
+        candidates.push({ projectId: record.id, sourceId: instance.id })
+      }
+    }
+    if (candidates.length === 1) return this.dispatch(candidates[0]!.projectId, candidates[0]!.sourceId, event)
+    if (!candidates.length) throw new Error(`No project accepts this ${source} event`)
+    throw new Error(`Several projects accept this ${source} event; name one with X-Superagent-Project`)
+  }
+
+  /** GitHub events carry their repository; other kinds are matched by an explicit project or uniqueness. */
+  private matches(kind: string, config: Record<string, unknown>, event: RouteEvent): boolean {
+    if (kind !== 'github') return true
+    const repository = event.payload.repository
+    const fullName = repository && typeof repository === 'object'
+      ? (repository as Record<string, unknown>).full_name
+      : undefined
+    const repo = typeof config.repo === 'string' ? config.repo : ''
+    return typeof fullName === 'string' && fullName.toLowerCase() === repo.toLowerCase()
+  }
+
+  private async dispatch(projectId: string, sourceId: string, event: RouteEvent): Promise<RoutedEvent> {
+    const runtime = this.runtimes.get(projectId)
+    if (!runtime) throw new Error(`Unknown project ${projectId}`)
+    const received = await runtime.registry.ingest(sourceId, event)
+    runtime.passes.wake()
+    return { projectId, received }
   }
 
   private summary(record: ProjectRecord): ProjectSummary {

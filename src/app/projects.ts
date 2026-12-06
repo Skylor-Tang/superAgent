@@ -39,11 +39,21 @@ export interface ProjectsView {
   defaultId: string
 }
 
+export type Received = 'stored' | 'duplicate' | 'filtered' | 'ignored'
+export interface RoutedEvent { projectId: string; received: Received }
+export interface RouteEvent {
+  payload: Record<string, unknown>
+  headers: Record<string, string | undefined>
+  rawBody?: string
+}
+
 /** The small surface the HTTP layer needs to manage projects without knowing how they are hosted. */
 export interface ProjectAdmin {
   list(): ProjectsView
   create(draft: ProjectDraft): Promise<ProjectSummary>
   update(id: string, draft: Partial<ProjectDraft>): Promise<ProjectSummary>
+  /** Route one inbound event to the project whose Source owns it. */
+  route(source: string, event: RouteEvent, projectHint?: string): Promise<RoutedEvent>
 }
 
 /** The fields a person can set after a project exists. */

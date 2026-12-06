@@ -206,6 +206,24 @@ function ProjectForm({ notify, reload, switchProject }: { notify: (text: string,
       </Card>
 
       <Card>
+        <CardHead title={t('st.router.title')} hint={t('st.router.hint')} />
+        <div className="card-body stack">
+          <div className="stack tight">
+            <div className="section-title"><h3>{t('st.router.github')}</h3></div>
+            <code className="mono truncate" style={{ fontSize: 11.5 }}>{`${window.location.origin}/api/router/github/events`}</code>
+            <div className="hint">{t('st.router.github.hint')}</div>
+          </div>
+          <div className="sep" />
+          <div className="stack tight">
+            <div className="section-title"><h3>{t('st.router.hook')}</h3></div>
+            <code className="mono truncate" style={{ fontSize: 11.5 }}>{`${window.location.origin}/api/router/hook/events`}</code>
+            <div className="hint">{t('st.router.hook.hint')}</div>
+            <div className="faint mono" style={{ fontSize: 11 }}>{t('st.router.project')}: {currentId ?? '—'}</div>
+          </div>
+        </div>
+      </Card>
+
+      <Card>
         <CardHead title={t('st.project.create')} hint={t('st.project.create.hint')} />
         <div className="card-body stack">
           <div className="grid cols-2">

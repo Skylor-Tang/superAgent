@@ -92,3 +92,60 @@ test('the project API lists, creates and refuses a bad root without a 500', asyn
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('the central router sends a GitHub event to the project that owns the repository', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'superagent-projects-router-'))
+  const root = mktempRoot('superagent-project-router-root-')
+  const host = new ProjectHost({ baseStateDir: base, judge: heuristicJudge })
+  await host.start()
+  const project = await host.create({ name: 'Portal', root })
+  const server = createServer((request: IncomingMessage, response: ServerResponse) => {
+    void host.handle()(request, response)
+  })
+  await new Promise<void>(done => { server.listen(0, '127.0.0.1', done) })
+  const address = server.address()
+  const port = typeof address === 'object' && address ? address.port : 0
+  const baseUrl = `http://127.0.0.1:${port}`
+  try {
+    const configure = async (projectId: string, repo: string): Promise<void> => {
+      const view = await (await fetch(`${baseUrl}/api/settings?project=${projectId}`)).json() as { revision: number }
+      const response = await fetch(`${baseUrl}/api/settings/source:github?project=${projectId}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          revision: view.revision,
+          value: {
+            enabled: true,
+            config: {
+              kind: 'github', repo, agent: 'superagent', token: '', webhookSecret: '',
+              apiBase: 'https://api.github.com', rows: { issue: true, pr: true, comment: true, ci: true },
+            },
+          },
+        }),
+      })
+      assert.equal(response.status, 200)
+    }
+    await configure(project.id, 'owner/portal')
+    const response = await fetch(`${baseUrl}/api/router/github/events`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-github-event': 'issues', 'x-github-delivery': 'router-1' },
+      body: JSON.stringify({
+        action: 'opened',
+        repository: { full_name: 'owner/portal' },
+        issue: { number: 7, title: 'Fix the title', body: '@superagent please', user: { login: 'mei', type: 'User' } },
+      }),
+    })
+    assert.equal(response.status, 200)
+    const routed = await response.json() as { projectId: string; received: string }
+    assert.equal(routed.projectId, project.id)
+    assert.equal(routed.received, 'stored')
+    const threads = await (await fetch(`${baseUrl}/api/threads?filter=all&project=${project.id}`)).json() as { total: number }
+    assert.ok(threads.total >= 1, 'the target project received the Trigger')
+    const other = await (await fetch(`${baseUrl}/api/threads?filter=all&project=default`)).json() as { total: number }
+    assert.equal(other.total, 0, 'the default project did not receive it')
+  } finally {
+    await new Promise<void>(done => { server.close(() => { done() }) })
+    await host.stop()
+    rmSync(base, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true })
+  }
+})

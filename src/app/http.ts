@@ -13,7 +13,7 @@ import { UserError } from '../core/errors.ts'
 import type { Runtime } from './runtime.ts'
 import { createViews, type Views } from './views.ts'
 import type { SettingsBlock } from './policy.ts'
-import type { ProjectAdmin, ProjectsView, ProjectSummary } from './projects.ts'
+import type { ProjectAdmin, ProjectsView, ProjectSummary, RoutedEvent } from './projects.ts'
 import { RevisionConflict } from './settings.ts'
 import { LIMITS } from './limits.ts'
 import type { Decision, Ticket } from '../core/model.ts'
@@ -31,7 +31,7 @@ type ApiResult = ReturnType<Views[keyof Views]>
   | { ok: boolean; model: string; from: 'panel' | 'env'; latencyMs?: number; error?: string }
   | { closed: boolean; outcome: 'merged' | 'closed' }
   | Decision | Ticket | Reply | { text: string } | void
-  | ProjectsView | ProjectSummary
+  | ProjectsView | ProjectSummary | RoutedEvent
 
 const MAX_BODY = 256 * 1024
 /** The panel is self-contained; these headers keep a local control surface from becoming an injection or framing target. */
@@ -139,6 +139,16 @@ export function createApi(runtime: Runtime, projects?: ProjectAdmin): ApiHandler
     const headers: Record<string, string | undefined> = {}
     for (const [key, value] of Object.entries(raw)) headers[key.toLowerCase()] = Array.isArray(value) ? value[0] : value
     const routes: [RegExp, (match: RegExpMatchArray) => ApiResult | Promise<ApiResult>][] = [
+      [/^\/api\/router\/([^/]+)\/events$/, async match => {
+        if (!projects) throw new HttpError(404, 'The project router is not available')
+        try {
+          return await projects.route(decodeURIComponent(match[1]!), { payload: body, headers, ...rawBody ? { rawBody } : {} },
+            headers['x-superagent-project'])
+        } catch (error) {
+          if (error instanceof HttpError || error instanceof UserError) throw error
+          throw new HttpError(400, error instanceof Error ? error.message : String(error))
+        }
+      }],
       [/^\/api\/projects$/, async () => {
         if (!projects) throw new HttpError(404, 'Project management is not available')
         try {

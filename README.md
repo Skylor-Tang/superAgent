@@ -5,7 +5,7 @@
 原仓库 [deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype) 是 DeepSeek Harness 的插件，
 依赖一个闭源宿主。这里把它的**领域规则**完整复现成一个可以真正跑起来、点得动、读得懂的单进程系统：
 两个运行时依赖（官方 `openai` SDK 用于研判与 worker 的模型调用，`tar` 用于完整状态归档）、Node 原生 `node:sqlite` 与原生 HTTP、
-122 个测试、一个六页的控制台。
+123 个测试、一个六页的控制台。
 
 ![总览](docs/shots/overview.png)
 
@@ -45,6 +45,20 @@ npm start
 
 容器里能访问的只有镜像和挂载卷。要把宿主仓库作为一个项目根目录，在 `docker-compose.yml` 的 `volumes` 下加一条
 `- /host/repo:/workspace/repo`，然后在设置里填容器内路径 `/workspace/repo`；直接填宿主路径不会存在于容器里。
+
+### 中央 Router
+
+多个项目不必各自暴露一个 webhook URL。使用 **设置 → 项目 → 中央入口** 的地址：
+
+```text
+POST /api/router/github/events
+POST /api/router/hook/events
+```
+
+- **GitHub**：Router 读取事件里的 `repository.full_name`，路由到唯一一个已启用且配置了该仓库的 GitHub Source；每个仓库在 GitHub 里都填同一个 URL。
+- **Hook**：请求头带 `X-Superagent-Project: <项目 id>`；只有一个 Hook Source 时也可以省略。
+- 目标项目仍会执行自己的来源启用检查、webhook 密钥校验、delivery id 去重与准入规则。
+- 旧的 `/api/sources/<id>/events?project=<id>` 仍保留，适合只想给单个项目配独立入口的部署。
 
 ### 用容器运行
 
@@ -170,7 +184,7 @@ src/app/           适配层：Store / Effects / Outbox / Registry / Sources / A
   executor.ts      worker：目录、准备命令、报告、review 线程
   sources/         forum（内建对话）+ hook（Webhook）+ github（Issue/PR/评论/CI），都是真正的 Source
 src/web/           React 控制台（六个页面、一套设计变量）
-tests/             122 个测试：领域规则 + 端到端闭环
+tests/             123 个测试：领域规则 + 端到端闭环
 docs/              核心思想解读、复现对照、截图
 DESIGN.md          面板的设计变量与规则
 ```
@@ -277,7 +291,7 @@ GitHub 实例默认关闭，因为写回需要凭据。开启它的四步，全�
 ## 验证
 
 ```bash
-npm test        # 122 个测试
+npm test        # 123 个测试
 npx tsc --noEmit
 npm run web:build
 ```
