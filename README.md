@@ -43,6 +43,9 @@ npm start
 注册表在状态目录的 `projects.json`；默认项目继续使用原有的根级 `superagent.sqlite`，升级不会丢历史工单。
 `DSH_SUPERAGENT_ROOT` 只作为**首次创建默认项目**时的初始根目录，之后以面板里的项目根目录为准。
 
+容器里能访问的只有镜像和挂载卷。要把宿主仓库作为一个项目根目录，在 `docker-compose.yml` 的 `volumes` 下加一条
+`- /host/repo:/workspace/repo`，然后在设置里填容器内路径 `/workspace/repo`；直接填宿主路径不会存在于容器里。
+
 ### 用容器运行
 
 ```bash
