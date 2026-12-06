@@ -214,7 +214,12 @@ function Conversation({ sourceId, enabled, notify, initialRoom, initialTopic, on
     if (!data || data.roomKey !== roomKey) return
     setArchive(current => {
       const byId = new Map(current.map(message => [message.id, message]))
-      for (const message of data.messages) byId.set(message.id, message)
+      let changed = false
+      for (const message of data.messages) {
+        if (!byId.has(message.id)) changed = true
+        byId.set(message.id, message)
+      }
+      if (!changed) return current
       return [...byId.values()].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))
     })
   }, [conversation.data, roomKey])
