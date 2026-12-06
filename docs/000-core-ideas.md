@@ -222,6 +222,6 @@
 | 阶段就是「在等谁」 | `ticketStage` | `src/core/stage.ts` |
 | 先存后发 | `effects` + `outbox` + 回执 | `src/app/effects.ts`、`src/app/outbox.ts` |
 | 外部文本是数据 | 提示词与审计字段的分工（`intent_evidence`） | `src/app/assessor.ts` |
-| 面板只展示需要人的 | 六页导航 + 「需要你处理」+ 默认为静 | `src/web/` |
+| 面板只展示需要人的 | 七页导航 + 「需要你处理」+ 默认为静 | `src/web/` |
 
 下一份文档讲这些落点的具体形状：[复现对照](001-reproduction.md)。

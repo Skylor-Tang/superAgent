@@ -178,3 +178,57 @@ test('the central router sends a GitHub event to the project that owns the repos
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('the conversation view aggregates rooms and messages without merging write sides', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'superagent-projects-conversations-'))
+  const root = mktempRoot('superagent-project-conversations-root-')
+  const host = new ProjectHost({ baseStateDir: base, judge: heuristicJudge })
+  await host.start()
+  const project = await host.create({ name: 'Portal', root })
+  const server = createServer((request: IncomingMessage, response: ServerResponse) => {
+    void host.handle()(request, response)
+  })
+  await new Promise<void>(done => { server.listen(0, '127.0.0.1', done) })
+  const address = server.address()
+  const port = typeof address === 'object' && address ? address.port : 0
+  const baseUrl = `http://127.0.0.1:${port}`
+  const say = async (projectId: string, text: string): Promise<void> => {
+    const response = await fetch(`${baseUrl}/api/sources/forum/posts?project=${projectId}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ room: 'general', actor: 'mei', actorName: 'Mei', text, human: true }),
+    })
+    assert.equal(response.status, 200)
+  }
+  try {
+    await say('default', 'message from the default project')
+    await say(project.id, 'message from Portal')
+
+    const all = await (await fetch(`${baseUrl}/api/conversations`)).json() as {
+      projects: { id: string; name: string }[]
+      rooms: { projectId: string; room: string }[]
+      messages: { projectId: string; text: string }[]
+    }
+    assert.equal(all.projects.length, 2)
+    assert.ok(all.rooms.some(room => room.projectId === project.id && room.room === 'general'))
+    assert.ok(all.messages.some(message => message.projectId === 'default' && message.text.includes('default project')))
+    assert.ok(all.messages.some(message => message.projectId === project.id && message.text.includes('Portal')))
+
+    const scoped = await (await fetch(`${baseUrl}/api/conversations?project=${project.id}`)).json() as {
+      messages: { projectId: string; text: string }[]
+    }
+    assert.ok(scoped.messages.length > 0)
+    assert.ok(scoped.messages.every(message => message.projectId === project.id))
+
+    const room = await (await fetch(`${baseUrl}/api/conversations?project=${project.id}&source=forum&room=general`)).json() as {
+      room?: string
+      messages: { text: string }[]
+    }
+    assert.equal(room.room, 'general')
+    assert.ok(room.messages.some(message => message.text.includes('Portal')))
+  } finally {
+    await new Promise<void>(done => { server.close(() => { done() }) })
+    await host.stop()
+    rmSync(base, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true })
+  }
+})

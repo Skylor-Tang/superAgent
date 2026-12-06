@@ -10,12 +10,13 @@ import type { ProjectsView, State } from './types.ts'
 import { Btn, Confirm, Icon, Modal, ago, copyText } from './ui.tsx'
 import { useLocale, LANGUAGE_NAME } from './locale.tsx'
 import type { MessageKey } from './locales/zh.ts'
-import { EvaluationPage, ExecutionPage, OverviewPage, SettingsPage, SourcePage, TriggerPage } from './pages/index.ts'
+import { ConversationsPage, EvaluationPage, ExecutionPage, OverviewPage, SettingsPage, SourcePage, TriggerPage } from './pages/index.ts'
 import type { PageId, PageProps } from './page.ts'
 import { hasDirtyDraft } from './dirty.ts'
 
 const PAGES = [
   { id: 'overview', glyph: 'overview', label: 'nav.overview', lede: 'nav.overview.lede' },
+  { id: 'conversations', glyph: 'source', label: 'nav.conversations', lede: 'nav.conversations.lede' },
   { id: 'source', glyph: 'source', label: 'nav.source', lede: 'nav.source.lede' },
   { id: 'trigger', glyph: 'trigger', label: 'nav.trigger', lede: 'nav.trigger.lede' },
   { id: 'eval', glyph: 'eval', label: 'nav.eval', lede: 'nav.eval.lede' },
@@ -473,6 +474,7 @@ export function App() {
         <main className="content" id="main-content" tabIndex={-1}>
           <div className="content-inner">
             {route.page === 'overview' ? <OverviewPage {...shared} /> : null}
+            {route.page === 'conversations' ? <ConversationsPage {...shared} /> : null}
             {route.page === 'source' ? <SourcePage {...shared} /> : null}
             {route.page === 'trigger' ? <TriggerPage {...shared} /> : null}
             {route.page === 'eval' ? <EvaluationPage {...shared} /> : null}

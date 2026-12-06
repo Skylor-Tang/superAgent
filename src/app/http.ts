@@ -15,6 +15,7 @@ import { createViews, type Views } from './views.ts'
 import type { SettingsBlock } from './policy.ts'
 import type { ProjectAdmin, ProjectsView, ProjectSummary, RoutedEvent } from './projects.ts'
 import type { RouterView } from './router-monitor.ts'
+import type { ConversationsView } from './conversations.ts'
 import { RevisionConflict } from './settings.ts'
 import { LIMITS } from './limits.ts'
 import type { Decision, Ticket } from '../core/model.ts'
@@ -32,7 +33,7 @@ type ApiResult = ReturnType<Views[keyof Views]>
   | { ok: boolean; model: string; from: 'panel' | 'env'; latencyMs?: number; error?: string }
   | { closed: boolean; outcome: 'merged' | 'closed' }
   | Decision | Ticket | Reply | { text: string } | void
-  | ProjectsView | ProjectSummary | RoutedEvent | RouterView
+  | ProjectsView | ProjectSummary | RoutedEvent | RouterView | ConversationsView
 
 const MAX_BODY = 256 * 1024
 /** The panel is self-contained; these headers keep a local control surface from becoming an injection or framing target. */
@@ -295,6 +296,18 @@ export function createApi(runtime: Runtime, projects?: ProjectAdmin): ApiHandler
   }
 
   const get = (path: string, query: URLSearchParams): ApiResult => {
+    if (path === '/api/conversations') {
+      if (!projects) throw new HttpError(404, 'The project conversation view is not available')
+      const at = page(query)
+      return projects.conversations({
+        ...query.get('project') ? { project: query.get('project')! } : {},
+        ...query.get('source') ? { source: query.get('source')! } : {},
+        ...query.get('room') ? { room: query.get('room')! } : {},
+        ...query.get('topic') ? { topic: query.get('topic')! } : {},
+        ...query.get('before') ? { before: query.get('before')! } : {},
+        limit: at.limit,
+      })
+    }
     if (path === '/api/router') {
       if (!projects) throw new HttpError(404, 'The project router is not available')
       return projects.router()

@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import type { RouterView } from './router-monitor.ts'
+import type { ConversationsView } from './conversations.ts'
 
 /** One watched repository. `root` is the checkout a worker may act in; it is never inferred from a Ticket's work dir. */
 export interface ProjectRecord {
@@ -57,6 +58,8 @@ export interface ProjectAdmin {
   route(source: string, event: RouteEvent, projectHint?: string): Promise<RoutedEvent>
   /** Ingress routes, counters, and the bounded recent-event log. */
   router(): RouterView
+  /** Read every project's forum without merging their write sides. */
+  conversations(input?: { project?: string; source?: string; room?: string; topic?: string; before?: string; limit?: number }): ConversationsView
 }
 
 /** The fields a person can set after a project exists. */

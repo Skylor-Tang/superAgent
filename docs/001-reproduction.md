@@ -26,7 +26,7 @@
 | `src/executor/dsh.ts` | `src/app/executor.ts` | 一个工单一个目录、准备命令、worker 槽位、报告、`workerCommand` |
 | `src/sources/kind.ts` + `registry.ts` | `src/app/sources/kind.ts` + `src/app/registry.ts` | `SourceKind` 协议、配置校验、接收范围、渠道、关闭线程 |
 | `src/sources/github*.ts`、`feishu*.ts` | `src/app/sources/github.ts`、`forum.ts`、`hook.ts` | 三个真来源：GitHub、产品内建对话（含话题）与 Webhook；飞书未复现 |
-| `src/client/**` | `src/web/**` | 六页控制台，同一条「三个问题」的信息结构 |
+| `src/client/**` | `src/web/**` | 七页控制台，同一条「三个问题」的信息结构 |
 | `src/kv.ts` | `src/app/store.ts` 的 `kv*` | 键值记录直接按前缀读取，没有单独的 `KV` 注册表 |
 | `docs/000`–`docs/008` | `docs/000-core-ideas.md`、本文件 | 思想解读 + 对照；不复制原文 |
 

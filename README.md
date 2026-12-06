@@ -5,7 +5,7 @@
 原仓库 [deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype) 是 DeepSeek Harness 的插件，
 依赖一个闭源宿主。这里把它的**领域规则**完整复现成一个可以真正跑起来、点得动、读得懂的单进程系统：
 两个运行时依赖（官方 `openai` SDK 用于研判与 worker 的模型调用，`tar` 用于完整状态归档）、Node 原生 `node:sqlite` 与原生 HTTP、
-124 个测试、一个六页的控制台。
+125 个测试、一个七页的控制台。
 
 ![总览](docs/shots/overview.png)
 
@@ -59,6 +59,20 @@ POST /api/router/hook/events
 - **Hook**：请求头带 `X-Superagent-Project: <项目 id>`；只有一个 Hook Source 时也可以省略。
 - 目标项目仍会执行自己的来源启用检查、webhook 密钥校验、delivery id 去重与准入规则。
 - 旧的 `/api/sources/<id>/events?project=<id>` 仍保留，适合只想给单个项目配独立入口的部署。
+
+### 跨项目对话
+
+新的 **对话** 页面把各项目的房间和最近消息放在一起，但保持只读：
+
+```text
+GET /api/conversations
+GET /api/conversations?project=<id>&source=forum&room=general
+```
+
+- 左侧按项目聚合房间，右侧显示最近消息或选中房间的消息；
+- 每条消息带项目、房间和话题标签；
+- 点击「在项目中打开」会切到该项目的来源页，回复仍写回原项目；
+- 这是聚合视图，不共享对话 Source，也不改变 Trigger、Thread、Ticket 或权限归属。
 
 **设置 → Router** 是这个入口的配置与监控面板：
 
@@ -143,11 +157,12 @@ SUPERAGENT_SECRET_KEY='a-long-random-secret' npm start
 默认接受模式是 `observe`：**推断类候选会被完整研判，但只记录「本该接单」，不开工**。要看真正的自动化，
 把 **设置 → 评估 → 接受模式** 切到 `auto`，然后在「设计评审」里发一条不点名的消息。
 
-## 六个页面回答三个问题
+## 七个页面回答三个问题
 
 | 页面 | 回答 | 截图 |
 | --- | --- | --- |
 | 总览 | 现在有没有事需要我？系统是否健康、正在做什么？ | [overview](docs/shots/overview.png) |
+| 对话 | 跨项目有哪些房间和最近消息？打开后回到原项目 | — |
 | 来源 | 每条事件从哪来、被谁读到、回复写回哪里 | [source](docs/shots/source.png) |
 | 触发 | 一个线程里的事件、去向与订阅 | [trigger](docs/shots/trigger.png) |
 | 研判 | 每一次决定的理由、强度与命中规则 | [eval](docs/shots/eval.png) |
@@ -192,8 +207,8 @@ src/app/           适配层：Store / Effects / Outbox / Registry / Sources / A
   assessor.ts      研判者：LLM + 本地启发式两条实现
   executor.ts      worker：目录、准备命令、报告、review 线程
   sources/         forum（内建对话）+ hook（Webhook）+ github（Issue/PR/评论/CI），都是真正的 Source
-src/web/           React 控制台（六个页面、一套设计变量）
-tests/             124 个测试：领域规则 + 端到端闭环
+src/web/           React 控制台（七个页面、一套设计变量）
+tests/             125 个测试：领域规则 + 端到端闭环
 docs/              核心思想解读、复现对照、截图
 DESIGN.md          面板的设计变量与规则
 ```
@@ -256,7 +271,7 @@ Windows 的 Git Bash 不会把无扩展名的 shebang 脚本当作可执行文�
 
 文案在 `src/web/locales/zh.ts` 与 `en.ts` 两张表里，`useLocale()` 取词，没有引第三方 i18n 库。
 `en.ts` 写成 `satisfies Record<MessageKey, string>`，所以「zh 加了键、en 没翻」是编译错误，
-不是英文模式下才发见的空白。六个页面全部迁完；`tests/locales.spec.ts` 会扫一面板源码，
+不是英文模式下才发见的空白。七个页面全部迁完；`tests/locales.spec.ts` 会扫一面板源码，
 哪一行在英文模式下还会出中文，它直接报出行号。
 
 英文模式下仍会是中文的只有**数据**：工单标题、消息原文、房间名、worker 摘要，以及人写的规则名称/说明。
@@ -300,14 +315,14 @@ GitHub 实例默认关闭，因为写回需要凭据。开启它的四步，全�
 ## 验证
 
 ```bash
-npm test        # 124 个测试
+npm test        # 125 个测试
 npx tsc --noEmit
 npm run web:build
 ```
 
 - `tests/core.spec.ts`：门禁与准入表、批处理、订阅归属、退回、停止、恢复、Mandate 复核、策略变更、超时、阶段表、幂等
 - `tests/pipeline.spec.ts`：真 SQLite 上跑完整闭环（房间发帖 → 决定 → 工单 → worker → 回复、暂停、恢复）
-- `tests/projects.spec.ts`：项目注册、隔离、根目录校验与中央路由 API
+- `tests/projects.spec.ts`：项目注册、隔离、根目录校验、中央路由与跨项目对话 API
 - `tests/router.spec.ts`：中央 Router 的计数与最近事件在重启后保留
 
 ## 这是复现，不是原项目

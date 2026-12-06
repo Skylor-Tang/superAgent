@@ -3,6 +3,7 @@
  * import of the page layer.
  */
 export { OverviewPage } from './overview.tsx'
+export { ConversationsPage } from './conversations.tsx'
 export { SourcePage } from './source.tsx'
 export { TriggerPage } from './trigger.tsx'
 export { EvalPage as EvaluationPage } from './eval.tsx'

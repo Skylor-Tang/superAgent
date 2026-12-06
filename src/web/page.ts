@@ -1,7 +1,7 @@
 /** The contract between the shell and a page. Kept in its own module so a page never imports the shell back. */
 import type { ProjectsView, State } from './types.ts'
 
-export type PageId = 'overview' | 'source' | 'trigger' | 'eval' | 'execution' | 'settings'
+export type PageId = 'overview' | 'conversations' | 'source' | 'trigger' | 'eval' | 'execution' | 'settings'
 
 export interface PageProps {
   /** The header's facts, refreshed every two seconds; undefined until the first read. */

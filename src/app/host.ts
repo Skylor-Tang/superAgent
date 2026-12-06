@@ -11,6 +11,11 @@ import { Runtime, type RuntimeOptions } from './runtime.ts'
 import { createViews } from './views.ts'
 import { ProjectStore, type ProjectAdmin, type ProjectDraft, type ProjectRecord, type ProjectSummary, type ProjectsView, type RouteEvent, type RoutedEvent } from './projects.ts'
 import { RouterLog, type RouterRoute, type RouterView } from './router-monitor.ts'
+import type { ConversationMessage, ConversationRoom, ConversationsView } from './conversations.ts'
+import type { Localized } from './sources/kind.ts'
+
+const asLocalized = (value: Localized | string): Localized =>
+  typeof value === 'string' ? { zh: value, en: value } : value
 
 export interface ProjectHostOptions extends Omit<RuntimeOptions, 'stateDir' | 'projectRoot'> {
   baseStateDir: string
@@ -202,6 +207,84 @@ export class ProjectHost implements ProjectAdmin {
 
   private projectHint(projectHint?: string): boolean {
     return !!projectHint?.trim()
+  }
+
+  /**
+   * Read every project's forum without merging ownership: each message remembers its project, Source and room so the panel
+   * can show a cross-project inbox and send the opener back to that project's own conversation.
+   */
+  conversations(input: {
+    project?: string; source?: string; room?: string; topic?: string; before?: string; limit?: number
+  } = {}): ConversationsView {
+    const limit = Math.min(200, Math.max(1, input.limit ?? 100))
+    const projects = this.store.all().map(record => ({ id: record.id, name: record.name, root: record.root }))
+    const rooms: ConversationRoom[] = []
+    const messages: ConversationMessage[] = []
+    let hasMore = false
+    const selectedProject = input.project?.trim()
+    const selectedSource = input.source?.trim()
+    const selectedRoom = input.room?.trim()
+    const topic = input.topic?.trim() || undefined
+
+    for (const record of this.store.all()) {
+      if (selectedProject && record.id !== selectedProject) continue
+      const runtime = this.runtimes.get(record.id)
+      if (!runtime) continue
+      for (const instance of runtime.registry.instances()) {
+        if (instance.kind.id !== 'forum' || !instance.enabled) continue
+        if (selectedSource && instance.id !== selectedSource) continue
+        const counts = new Map(runtime.store.forumRooms(instance.id).map(room => [room.room, room]))
+        const labels = new Map<string, Localized>()
+        for (const scope of instance.scopes) labels.set(scope.id, asLocalized(scope.label))
+        for (const room of counts.keys()) if (!labels.has(room)) labels.set(room, asLocalized(room))
+        const names = new Set([...counts.keys(), ...labels.keys()])
+        for (const room of names) {
+          if (selectedRoom && room !== selectedRoom) continue
+          const count = counts.get(room)
+          const label = labels.get(room) ?? asLocalized(room)
+          rooms.push({
+            projectId: record.id, projectName: record.name, sourceId: instance.id,
+            sourceTitle: instance.kind.title, room, roomLabel: label,
+            messages: count?.messages ?? 0,
+            ...count?.lastAt ? { lastAt: count.lastAt } : {},
+          })
+          if (selectedRoom) {
+            // A selected room is read as a page, with the same cursor shape as the project's own conversation.
+            const page = runtime.store.forumMessages(instance.id, room, topic, limit + 1, input.before)
+            const more = page.length > limit
+            hasMore ||= more
+            const visible = page.slice(more ? 1 : 0)
+            for (const message of visible) messages.push(this.conversationMessage(record, instance.id, instance.kind.title, room, label, message))
+          } else {
+            // The unfiltered view is a recent stream, not an entire history: take the newest few from each room.
+            for (const message of runtime.store.forumMessages(instance.id, room, topic, 25)) {
+              messages.push(this.conversationMessage(record, instance.id, instance.kind.title, room, label, message))
+            }
+          }
+        }
+      }
+    }
+    messages.sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))
+    rooms.sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? ''))
+    const visible = selectedRoom ? messages : messages.slice(-limit)
+    return {
+      projects, rooms, messages: visible, hasMore,
+      ...selectedRoom ? { room: selectedRoom } : {},
+      ...selectedProject ? { projectId: selectedProject } : {},
+    }
+  }
+
+  private conversationMessage(
+    record: ProjectRecord, sourceId: string, sourceTitle: Localized, room: string, roomLabel: Localized,
+    message: { id: string; actor: string; actorName?: string; human: boolean; text: string; at: string; topic?: string; addressed?: string },
+  ): ConversationMessage {
+    return {
+      projectId: record.id, projectName: record.name, sourceId, sourceTitle, room, roomLabel,
+      id: message.id, actor: message.actor, human: message.human, text: message.text, at: message.at,
+      ...message.actorName ? { actorName: message.actorName } : {},
+      ...message.topic ? { topic: message.topic } : {},
+      ...message.addressed ? { addressed: message.addressed } : {},
+    }
   }
 
   private summary(record: ProjectRecord): ProjectSummary {
