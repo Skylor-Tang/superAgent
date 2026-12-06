@@ -277,6 +277,20 @@ export class LocalExecutor implements Executor {
       const out = result.stdout.trim()
       const request = lastText.trim()
       const summary = out || this.demoSummary(ticket, request)
+      // The built-in worker starts no subprocess, but the operator should still get a readable artifact instead of a
+      // missing-file error when they open the log of a demo ticket.
+      if (!settings.executor.workerCommand.trim()) {
+        try {
+          writeFileSync(join(ticket.execution!.directory, 'worker.log'), [
+            `at: ${this.now()}`,
+            'worker: built-in demo (no subprocess)',
+            'exit: 0',
+            '',
+            '[stdout]',
+            summary,
+          ].join('\n'))
+        } catch { /* read-only work directories are reported through the normal failure path */ }
+      }
       writeFileSync(join(ticket.execution!.directory, 'RESULT.md'), this.resultText(ticket, request, summary))
       if (NEEDS_CONFIRMATION.test(request)) {
         this.engine().report(ticketId, {

@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Runtime } from '../src/app/runtime.ts'
@@ -59,6 +59,8 @@ test('an explicit request closes the loop: Decision, Ticket, worker, and a resul
     assert.equal(followed.mandate.basis.rules?.includes('copy'), true)
     const thread = followed.follows![0]!.thread
     assert.equal(followed.follows![0]!.own, true)
+    assert.match(readFileSync(join(followed.execution!.directory, 'worker.log'), 'utf8'),
+      /built-in demo/, 'a demo ticket still has a readable worker artifact')
 
     // Closing that Thread is the analogue of merging a pull request: the Ticket ends with the close's outcome.
     runtime.registry.close('forum', thread.slice('forum:'.length), 'merged')
