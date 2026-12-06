@@ -26,3 +26,33 @@ jobs:
 
       - name: web build
         run: npm run web:build
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.18'
+          cache: npm
+
+      # Node's child_process spawns `sh` for worker commands and tests. Git Bash is installed on the runner, but its
+      # bin directory is not always on PATH; adding it makes the same POSIX commands run here as on Linux.
+      - name: Put Git Bash on PATH
+        run: echo "$(cygpath -w /usr/bin)" >> "$GITHUB_PATH"
+
+      - run: npm ci
+
+      - name: tests
+        run: node --test tests/*.spec.ts
+
+      - name: typecheck
+        run: npx tsc --noEmit
+
+      - name: web build
+        run: npm run web:build
