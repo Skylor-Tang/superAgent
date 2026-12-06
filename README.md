@@ -4,7 +4,7 @@
 
 原仓库 [deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype) 是 DeepSeek Harness 的插件，
 依赖一个闭源宿主。这里把它的**领域规则**完整复现成一个可以真正跑起来、点得动、读得懂的单进程系统：
-一个运行时依赖（官方 `openai` SDK，只用于研判与 worker 的模型调用）、Node 原生 `node:sqlite` 与原生 HTTP、
+两个运行时依赖（官方 `openai` SDK 用于研判与 worker 的模型调用，`tar` 用于完整状态归档）、Node 原生 `node:sqlite` 与原生 HTTP、
 117 个测试、一个六页的控制台。
 
 ![总览](docs/shots/overview.png)
@@ -70,7 +70,7 @@ SUPERAGENT_SECRET_KEY='a-long-random-secret' npm start
 
 ### 备份与恢复
 
-**设置 → 历史 → 状态备份** 下载的是一致性 SQLite 快照（包含 WAL 中已提交的数据，也包含密钥与工单内容，请妥善保管）。普通备份只含 SQLite；**完整备份（含工作目录）**同时包含每个工单的 `RESULT.md`、`worker.log` 等。完整备份依赖系统 `tar`（Docker 镜像已包含）。
+**设置 → 历史 → 状态备份** 下载的是一致性 SQLite 快照（包含 WAL 中已提交的数据，也包含密钥与工单内容，请妥善保管）。普通备份只含 SQLite；**完整备份（含工作目录）**同时包含每个工单的 `RESULT.md`、`worker.log` 等。完整备份使用随包的跨平台 `tar` 实现，不依赖宿主机命令。
 恢复时先停止进程：SQLite 备份替换状态目录里的 `superagent.sqlite`；完整备份解压后，把其中的 `superagent.sqlite` 与 `work/` 一起放回状态目录。删除同目录的 `superagent.sqlite-wal` / `superagent.sqlite-shm`，再启动。容器里状态在命名卷 `superagent-state`，可以 `docker cp` 取出/放回，或先导出一份。
 
 ### 不开面板也能干活：`sa`
