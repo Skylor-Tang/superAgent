@@ -70,7 +70,7 @@ SUPERAGENT_SECRET_KEY='a-long-random-secret' npm start
 
 ### 备份与恢复
 
-**设置 → 历史 → 状态备份** 下载的是一致性 SQLite 快照（包含 WAL 中已提交的数据，也包含密钥与工单内容，请妥善保管）。普通备份只含 SQLite；**完整备份（含工作目录）**同时包含每个工单的 `RESULT.md`、`worker.log` 等。完整备份使用随包的跨平台 `tar` 实现，不依赖宿主机命令。
+**设置 → 历史 → 状态备份** 下载的是一致性 SQLite 快照（包含 WAL 中已提交的数据，也包含密钥与工单内容，请妥善保管）。普通备份只含 SQLite；**完整备份（含工作目录）**同时包含状态目录内的 `RESULT.md`、`worker.log` 等；若执行器目录配置在状态目录之外，需要单独备份该目录。完整备份使用随包的跨平台 `tar` 实现，不依赖宿主机命令。
 恢复时先停止进程：SQLite 备份替换状态目录里的 `superagent.sqlite`；完整备份解压后，把其中的 `superagent.sqlite` 与 `work/` 一起放回状态目录。删除同目录的 `superagent.sqlite-wal` / `superagent.sqlite-shm`，再启动。容器里状态在命名卷 `superagent-state`，可以 `docker cp` 取出/放回，或先导出一份。
 
 ### 不开面板也能干活：`sa`
