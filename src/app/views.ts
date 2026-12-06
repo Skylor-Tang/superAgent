@@ -290,11 +290,14 @@ export function createViews(runtime: Runtime) {
     },
 
     /** A Source's own words: the conversation a person writes into, and the agent answers in. */
-    conversation(sourceId: string, room: string, topic?: string) {
+    conversation(sourceId: string, room: string, topic?: string, before?: string) {
+      const page = store.forumMessages(sourceId, room, topic, 201, before)
+      const hasMore = page.length > 200
       return {
         rooms: store.forumRooms(sourceId),
         topics: store.forumTopics(sourceId, room),
-        messages: store.forumMessages(sourceId, room, topic),
+        messages: hasMore ? page.slice(1) : page,
+        hasMore,
         rows: runtime.registry.scopes(sourceId),
       }
     },
@@ -336,9 +339,11 @@ export function createViews(runtime: Runtime) {
     },
 
     /** Question 3: one Thread, from Trigger through Decision to the Tickets it reached. */
-    thread(key: string) {
+    thread(key: string, before?: string) {
       const thread = store.threads.get(key)
-      const rows = store.triggerThread(key, 60).map(triggerRow)
+      const page = store.triggerThread(key, 61, before)
+      const hasMore = page.length > 60
+      const rows = page.slice(0, 60).map(triggerRow)
       const threadDecisions = store.decisions.byThread(key).slice(-200)
       return {
         key,
@@ -351,6 +356,7 @@ export function createViews(runtime: Runtime) {
         evaluating: thread?.evaluating ?? null,
         meta: thread?.meta ?? {},
         triggers: rows,
+        hasMore,
         decisions: threadDecisions.map(decisionRow),
         tickets: thread?.subscriptions.flatMap(id => store.tickets.get(id) ?? []).map(ticketRow) ?? [],
       }

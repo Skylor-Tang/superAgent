@@ -1,5 +1,5 @@
 /** 触发：线程里的事件、去向与订阅。这是「这条消息最后去哪了」的地方。 */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, useQuery, useStoredChoice } from '../api.ts'
 import type { PageProps } from '../page.ts'
 import { ago, Btn, Card, CardHead, Chip, Confirm, Dot, Empty, Icon, LoadError, Segmented, clockTime, copyText, fullTime, useDomain } from '../ui.tsx'
@@ -19,6 +19,11 @@ export function TriggerPage({ param, go, notify, query }: PageProps) {
   useEffect(() => { setLimit(100) }, [filter])
   const [selected, setSelected] = useState<string | undefined>(param)
   const [confirmUnsubscribe, setConfirmUnsubscribe] = useState(false)
+  const [older, setOlder] = useState<TriggerRow[]>([])
+  const [hasMore, setHasMore] = useState<boolean | undefined>()
+  const [loadingOlder, setLoadingOlder] = useState(false)
+  const selectedRef = useRef(selected)
+  selectedRef.current = selected
 
   useEffect(() => {
     setSelected(param)
@@ -43,6 +48,21 @@ export function TriggerPage({ param, go, notify, query }: PageProps) {
 
   const detail = useQuery(
     () => selected ? api.thread(selected) : Promise.resolve(undefined), [selected], 3_000)
+  const triggers = [...detail.data?.triggers ?? [], ...older]
+  const canLoadOlder = hasMore ?? detail.data?.hasMore ?? false
+  const loadOlder = async (): Promise<void> => {
+    const oldest = triggers.at(-1)
+    if (!selected || !oldest || loadingOlder) return
+    setLoadingOlder(true)
+    const key = selected
+    try {
+      const page = await api.thread(key, `${oldest.at}|${oldest.id}`)
+      if (selectedRef.current !== key) return
+      setOlder(current => [...current, ...page.triggers])
+      setHasMore(page.hasMore)
+    } catch (error) { notify(String(error), true) }
+    finally { setLoadingOlder(false) }
+  }
 
   useEffect(() => {
     if (!param || detail.data?.key !== param || !window.matchMedia('(max-width: 860px)').matches) return
@@ -150,7 +170,14 @@ export function TriggerPage({ param, go, notify, query }: PageProps) {
 
               <div className="sep" />
               <div className="timeline">
-                {detail.data.triggers.slice().reverse().map(trigger => {
+                {canLoadOlder ? (
+                  <div className="row" style={{ justifyContent: 'center', paddingBottom: 10 }}>
+                    <Btn size="sm" variant="ghost" disabled={loadingOlder} onClick={() => void loadOlder()}>
+                      {loadingOlder ? t('tg.loadingOlder') : t('tg.loadOlder')}
+                    </Btn>
+                  </div>
+                ) : null}
+                {triggers.slice().reverse().map(trigger => {
                   const decision = detail.data!.decisions.find(item => item.triggerIds.includes(trigger.id))
                   const state = disposition(trigger)
                   return (
@@ -200,7 +227,7 @@ export function TriggerPage({ param, go, notify, query }: PageProps) {
                     </div>
                   )
                 })}
-                {!detail.data.triggers.length ? <Empty title={t('tg.empty.triggers')} /> : null}
+                {!triggers.length ? <Empty title={t('tg.empty.triggers')} /> : null}
               </div>
 
               {detail.data.decisions.length ? (

@@ -43,6 +43,28 @@ test('thread reads and disposition joins use the indexed path, and decision coun
   }
 })
 
+test('a conversation page continues before its oldest message', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'superagent-conversation-'))
+  const store = new Store(join(dir, 'state.sqlite'))
+  try {
+    const rows: { id: string; at: string }[] = [
+      { id: 'm1', at: '2026-01-01T00:00:01.000Z' },
+      { id: 'm2', at: '2026-01-01T00:00:02.000Z' },
+      { id: 'm3', at: '2026-01-01T00:00:03.000Z' },
+    ]
+    for (const { id, at } of rows) {
+      store.forumAppend({ id, source: 'forum', room: 'general', at, actor: 'mei', human: true, text: id, kind: 'message' })
+    }
+    const latest = store.forumMessages('forum', 'general', undefined, 2)
+    assert.deepEqual(latest.map(row => row.id), ['m2', 'm3'], 'the page is oldest-first and keeps the newest end')
+    const older = store.forumMessages('forum', 'general', undefined, 2, `${latest[0]!.at}|${latest[0]!.id}`)
+    assert.deepEqual(older.map(row => row.id), ['m1'])
+  } finally {
+    store.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('recent domain events survive reopening the store', () => {
   const dir = mkdtempSync(join(tmpdir(), 'superagent-events-'))
   const file = join(dir, 'state.sqlite')

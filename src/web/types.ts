@@ -179,6 +179,7 @@ export interface Conversation {
   rooms: { room: string; messages: number; lastAt?: string }[]
   topics: { topic: string; messages: number; lastAt?: string }[]
   messages: ForumMessage[]
+  hasMore: boolean
   rows: { id: string; label: Localized; observed: boolean }[]
 }
 
@@ -193,6 +194,7 @@ export interface ThreadDetail {
   evaluating: { id: string; triggerIds: string[]; strength: string; policyVersion: string; startedAt: string; deadline: string; delivered?: string } | null
   meta: Record<string, unknown>
   triggers: TriggerRow[]
+  hasMore: boolean
   decisions: DecisionRow[]
   tickets: TicketRow[]
 }

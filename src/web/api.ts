@@ -21,12 +21,12 @@ export const api = {
   health: () => request<HealthRow[]>('/api/health'),
   overview: () => request<Overview>('/api/overview'),
   sources: () => request<Sources>('/api/sources'),
-  conversation: (source: string, room: string, topic?: string) =>
-    request<Conversation>(`/api/sources/${encodeURIComponent(source)}/conversation?room=${encodeURIComponent(room)}${topic ? `&topic=${encodeURIComponent(topic)}` : ''}`),
+  conversation: (source: string, room: string, topic?: string, before?: string) =>
+    request<Conversation>(`/api/sources/${encodeURIComponent(source)}/conversation?room=${encodeURIComponent(room)}${topic ? `&topic=${encodeURIComponent(topic)}` : ''}${before ? `&before=${encodeURIComponent(before)}` : ''}`),
   post: (source: string, body: { room: string; topic?: string; actor: string; actorName?: string; text: string; human?: boolean; addressed?: 'mention' | 'direct' }) =>
     request<{ triggerId: string }>(`/api/sources/${encodeURIComponent(source)}/posts`, { method: 'POST', body: JSON.stringify(body) }),
   threads: (filter: string, limit = 100, offset = 0) => request<{ items: ThreadRow[]; total: number }>(`/api/threads?filter=${filter}&limit=${limit}&offset=${offset}`),
-  thread: (key: string) => request<ThreadDetail>(`/api/threads/${encodeURIComponent(key)}`),
+  thread: (key: string, before?: string) => request<ThreadDetail>(`/api/threads/${encodeURIComponent(key)}${before ? `?before=${encodeURIComponent(before)}` : ''}`),
   decisions: (filter: string, limit = 100, offset = 0) => request<{ items: DecisionRow[]; total: number }>(`/api/decisions?filter=${filter}&limit=${limit}&offset=${offset}`),
   decision: (id: string) => request<DecisionRow>(`/api/decisions/${encodeURIComponent(id)}`),
   dismiss: (id: string) => request<DecisionRow>(`/api/decisions/${encodeURIComponent(id)}/dismiss`, { method: 'POST' }),

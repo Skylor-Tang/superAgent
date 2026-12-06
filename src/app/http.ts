@@ -261,12 +261,12 @@ export function createApi(runtime: Runtime) {
 
     const conversation = path.match(/^\/api\/sources\/([^/]+)\/conversation$/)
     if (conversation) {
-      return views.conversation(decodeURIComponent(conversation[1]!), query.get('room') ?? '', query.get('topic') ?? undefined)
+      return views.conversation(decodeURIComponent(conversation[1]!), query.get('room') ?? '', query.get('topic') ?? undefined, query.get('before') ?? undefined)
     }
     const thread = path.match(/^\/api\/threads\/(.+)$/)
     if (thread) {
       const key = decodeURIComponent(thread[1]!)
-      const view = views.thread(key)
+      const view = views.thread(key, query.get('before') ?? undefined)
       if (!view.ref) throw new HttpError(404, 'Unknown thread')
       return view
     }

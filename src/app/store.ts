@@ -405,15 +405,23 @@ export class Store implements Repositories {
   }
 
   /** A room's conversation, oldest first; a topic's messages when `topic` is given. */
-  forumMessages(source: string, room: string, topic?: string, limit = 200): ForumMessage[] {
-    return this.all<{ id: string; actor: string; actor_name: string | null; human: number; text: string; addressed: string | null
-      at: string; kind: string; topic: string | null }>(`SELECT id, actor, actor_name, human, text, addressed, at, kind, topic
-      FROM forum_message WHERE source = ? AND room = ? AND (? IS NULL OR topic = ?) ORDER BY at DESC, id DESC LIMIT ?`,
-      source, room, topic ?? null, topic ?? null, limit).map(row => ({
-        id: row.id, actor: row.actor, ...row.actor_name ? { actorName: row.actor_name } : {}, human: !!row.human,
-        text: row.text, ...row.addressed ? { addressed: row.addressed } : {}, at: row.at, kind: row.kind,
-        ...row.topic ? { topic: row.topic } : {},
-      })).reverse()
+  forumMessages(source: string, room: string, topic?: string, limit = 200, before?: string): ForumMessage[] {
+    const [at, id] = before?.split('|') ?? []
+    const rows = before
+      ? this.all<{ id: string; actor: string; actor_name: string | null; human: number; text: string; addressed: string | null
+          at: string; kind: string; topic: string | null }>(`SELECT id, actor, actor_name, human, text, addressed, at, kind, topic
+          FROM forum_message WHERE source = ? AND room = ? AND (? IS NULL OR topic = ?)
+            AND (at < ? OR (at = ? AND id < ?)) ORDER BY at DESC, id DESC LIMIT ?`,
+        source, room, topic ?? null, topic ?? null, at ?? '', at ?? '', id ?? '', limit)
+      : this.all<{ id: string; actor: string; actor_name: string | null; human: number; text: string; addressed: string | null
+          at: string; kind: string; topic: string | null }>(`SELECT id, actor, actor_name, human, text, addressed, at, kind, topic
+          FROM forum_message WHERE source = ? AND room = ? AND (? IS NULL OR topic = ?) ORDER BY at DESC, id DESC LIMIT ?`,
+        source, room, topic ?? null, topic ?? null, limit)
+    return rows.map(row => ({
+      id: row.id, actor: row.actor, ...row.actor_name ? { actorName: row.actor_name } : {}, human: !!row.human,
+      text: row.text, ...row.addressed ? { addressed: row.addressed } : {}, at: row.at, kind: row.kind,
+      ...row.topic ? { topic: row.topic } : {},
+    })).reverse()
   }
 
   forumRooms(source: string, limit = 100): { room: string; messages: number; lastAt?: string }[] {

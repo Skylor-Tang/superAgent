@@ -193,9 +193,48 @@ function Conversation({ sourceId, enabled, notify, initialRoom, initialTopic, on
   const rooms = instance?.scopes ?? []
   const agentName = String(instance?.config.agent ?? 'superagent')
   const current = rooms.some(item => item.id === room) ? room : rooms[0]?.id
+  const roomKey = `${sourceId}\0${current ?? ''}\0${topic ?? ''}`
   const conversation = useQuery(
-    () => current ? api.conversation(sourceId, current, topic) : Promise.resolve(undefined),
+    () => current
+      ? api.conversation(sourceId, current, topic).then(data => ({ ...data, roomKey }))
+      : Promise.resolve(undefined),
     [sourceId, current, topic], 2_500)
+  const [archive, setArchive] = useState<ForumMessage[]>([])
+  const [hasMore, setHasMore] = useState<boolean | undefined>()
+  const [loadingOlder, setLoadingOlder] = useState(false)
+  const roomKeyRef = useRef(roomKey)
+  roomKeyRef.current = roomKey
+  // Keep everything this room has shown, not only the newest page: a poll that drops the oldest messages must not create
+  // a hole between a loaded history page and the current page.
+  const messages = archive.length ? archive : conversation.data?.messages ?? []
+  const canLoadOlder = hasMore ?? conversation.data?.hasMore ?? false
+  useEffect(() => { setArchive([]); setHasMore(undefined) }, [roomKey])
+  useEffect(() => {
+    const data = conversation.data
+    if (!data || data.roomKey !== roomKey) return
+    setArchive(current => {
+      const byId = new Map(current.map(message => [message.id, message]))
+      for (const message of data.messages) byId.set(message.id, message)
+      return [...byId.values()].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))
+    })
+  }, [conversation.data, roomKey])
+  const loadOlder = async (): Promise<void> => {
+    const oldest = messages[0]
+    if (!current || !oldest || loadingOlder) return
+    setLoadingOlder(true)
+    const key = roomKey
+    try {
+      const page = await api.conversation(sourceId, current, topic, `${oldest.at}|${oldest.id}`)
+      if (roomKeyRef.current !== key) return
+      setArchive(current => {
+        const byId = new Map(current.map(message => [message.id, message]))
+        for (const message of page.messages) byId.set(message.id, message)
+        return [...byId.values()].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))
+      })
+      setHasMore(page.hasMore)
+    } catch (error) { notify(String(error), true) }
+    finally { setLoadingOlder(false) }
+  }
 
   // A link from a Ticket names a room and topic; when it changes, follow it without remounting the Source page.
   useEffect(() => {
@@ -207,12 +246,14 @@ function Conversation({ sourceId, enabled, notify, initialRoom, initialTopic, on
   const list = useRef<HTMLDivElement>(null)
   const nearBottom = useRef(true)
   // A room or topic starts at its newest message; later messages only follow when the reader is already at the bottom,
-  // so reading history is not interrupted by a poll.
+  // so reading history is not interrupted by a poll. The newest id, not the page length, detects a new message once a
+  // full page is already showing.
+  const newest = conversation.data?.messages.at(-1)?.id
   useEffect(() => { nearBottom.current = true }, [current, topic])
   useEffect(() => {
     const node = list.current
     if (node && nearBottom.current) node.scrollTop = node.scrollHeight
-  }, [conversation.data?.messages.length, current, topic])
+  }, [newest, current, topic])
 
   const send = async () => {
     if (!enabled || !draft.trim() || !current) return
@@ -276,10 +317,17 @@ function Conversation({ sourceId, enabled, notify, initialRoom, initialTopic, on
         }}>
           {conversation.error ? <LoadError message={conversation.error} onRetry={conversation.reload} /> : conversation.loading && !conversation.data ? (
             <div className="loading">{t('src.loadingMessages')}</div>
-          ) : !conversation.data?.messages.length ? (
+          ) : !messages.length ? (
             <Empty title={t('src.empty.messages')} hint={t('src.empty.messages.hint')} />
           ) : null}
-          {conversation.data?.messages.map(message => (
+          {canLoadOlder ? (
+            <div className="row" style={{ justifyContent: 'center', paddingBottom: 4 }}>
+              <Btn size="sm" variant="ghost" disabled={loadingOlder} onClick={() => void loadOlder()}>
+                {loadingOlder ? t('src.loadingOlder') : t('src.loadOlder')}
+              </Btn>
+            </div>
+          ) : null}
+          {messages.map(message => (
             <Message key={message.id} message={message} self={asBot ? 'ci-bot' : actor} agentName={agentName} />
           ))}
         </div>
