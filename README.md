@@ -5,7 +5,7 @@
 原仓库 [deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype) 是 DeepSeek Harness 的插件，
 依赖一个闭源宿主。这里把它的**领域规则**完整复现成一个可以真正跑起来、点得动、读得懂的单进程系统：
 一个运行时依赖（官方 `openai` SDK，只用于研判与 worker 的模型调用）、Node 原生 `node:sqlite` 与原生 HTTP、
-112 个测试、一个六页的控制台。
+113 个测试、一个六页的控制台。
 
 ![总览](docs/shots/overview.png)
 
@@ -151,7 +151,7 @@ src/app/           适配层：Store / Effects / Outbox / Registry / Sources / A
   executor.ts      worker：目录、准备命令、报告、review 线程
   sources/         forum（内建对话）+ hook（Webhook）+ github（Issue/PR/评论/CI），都是真正的 Source
 src/web/           React 控制台（六个页面、一套设计变量）
-tests/             112 个测试：领域规则 + 端到端闭环
+tests/             113 个测试：领域规则 + 端到端闭环
 docs/              核心思想解读、复现对照、截图
 DESIGN.md          面板的设计变量与规则
 ```
@@ -258,7 +258,7 @@ GitHub 实例默认关闭，因为写回需要凭据。开启它的四步，全�
 ## 验证
 
 ```bash
-npm test        # 112 个测试
+npm test        # 113 个测试
 npx tsc --noEmit
 npm run web:build
 ```
