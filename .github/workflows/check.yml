@@ -66,17 +66,26 @@ jobs:
       - name: Build image
         run: docker build -t superagent:ci .
 
-      - name: Start and probe the container
+      - name: Start and probe the hardened container
         run: |
-          docker run -d --name superagent-ci -p 127.0.0.1:8787:8787 superagent:ci
+          docker volume create superagent-ci-state
+          docker run -d --name superagent-ci -p 127.0.0.1:8787:8787 \
+            --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+            -v superagent-ci-state:/data superagent:ci
+          ready=0
           for attempt in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8787/api/healthz; then
-              exit 0
+              ready=1
+              break
             fi
             sleep 1
           done
-          docker logs superagent-ci
-          exit 1
+          if [ "$ready" != 1 ]; then
+            docker logs superagent-ci
+            exit 1
+          fi
+          curl -fsS -o /tmp/superagent-full.tar.gz 'http://127.0.0.1:8787/api/backup?full=1'
+          gzip -t /tmp/superagent-full.tar.gz
 
       - name: Container logs
         if: always()
@@ -84,4 +93,6 @@ jobs:
 
       - name: Remove container
         if: always()
-        run: docker rm -f superagent-ci || true
+        run: |
+          docker rm -f superagent-ci || true
+          docker volume rm superagent-ci-state || true
