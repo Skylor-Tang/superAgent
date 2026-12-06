@@ -63,7 +63,7 @@ export function ExecutionPage({ param, go, notify, state, query }: PageProps) {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
       if (event.key !== 'j' && event.key !== 'k') return
       // A confirmation or search popup is modal: moving the queue underneath it would change what it is about.
-      if (document.querySelector('.dialog') || document.querySelector('.search-pop')) return
+      if (document.querySelector('.dialog') || document.querySelector('.search-pop') || document.querySelector('.drawer')) return
       const target = event.target as HTMLElement | null
       if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT' || target?.isContentEditable) return
       const items = tickets.data?.items ?? []

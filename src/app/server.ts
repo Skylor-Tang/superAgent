@@ -48,6 +48,13 @@ const server = createServer((request: IncomingMessage, response: ServerResponse)
 })
 
 await runtime.start()
+server.on('error', (error: NodeJS.ErrnoException) => {
+  const detail = error.code === 'EADDRINUSE'
+    ? `port ${port} is already in use`
+    : error.code === 'EACCES' ? `permission denied binding ${host}:${port}` : error.message
+  console.error(`superagent: cannot listen on ${host}:${port} — ${detail}`)
+  process.exit(1)
+})
 server.listen(port, host, () => {
   const judge = runtime.judgeLabel()
   console.log(`superagent · state ${stateDir}`)
