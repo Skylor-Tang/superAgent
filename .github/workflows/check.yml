@@ -56,3 +56,32 @@ jobs:
 
       - name: web build
         run: npm run web:build
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t superagent:ci .
+
+      - name: Start and probe the container
+        run: |
+          docker run -d --name superagent-ci -p 127.0.0.1:8787:8787 superagent:ci
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8787/api/healthz; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs superagent-ci
+          exit 1
+
+      - name: Container logs
+        if: always()
+        run: docker logs superagent-ci || true
+
+      - name: Remove container
+        if: always()
+        run: docker rm -f superagent-ci || true
