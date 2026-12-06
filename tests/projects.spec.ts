@@ -153,6 +153,24 @@ test('the central router sends a GitHub event to the project that owns the repos
     assert.equal(monitor.routes.find(route => route.projectId === project.id)?.identifier, 'owner/portal')
     assert.equal(monitor.routes.find(route => route.projectId === project.id)?.enabled, true)
     assert.equal(monitor.recent[0]?.projectId, project.id)
+
+    const unknown = await fetch(`${baseUrl}/api/router/github/events`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-github-event': 'issues', 'x-github-delivery': 'router-2' },
+      body: JSON.stringify({
+        action: 'opened',
+        repository: { full_name: 'owner/missing' },
+        issue: { number: 8, title: 'Unknown', body: '@superagent', user: { login: 'mei', type: 'User' } },
+      }),
+    })
+    assert.equal(unknown.status, 400)
+    const failed = await (await fetch(`${baseUrl}/api/router`)).json() as {
+      counters: { received: number; errors: number }; recent: { result: string; error?: string }[]
+    }
+    assert.equal(failed.counters.received, 2)
+    assert.equal(failed.counters.errors, 1)
+    assert.equal(failed.recent[0]?.result, 'error')
+    assert.match(failed.recent[0]?.error ?? '', /No project accepts/)
   } finally {
     await new Promise<void>(done => { server.close(() => { done() }) })
     await host.stop()
