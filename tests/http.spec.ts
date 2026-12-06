@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { createServer, request as requestHttp, type IncomingMessage, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { heuristicJudge } from '../src/app/assessor.ts'
@@ -161,6 +161,23 @@ test('a disabled Source refuses a panel post', async () => {
     runtime.settings.save('source:forum', { enabled: false, config: source.config }, runtime.settings.revision(), 'tool')
     const response = await post(base, '/api/sources/forum/posts', { room: 'general', actor: 'mei', text: 'hello' })
     assert.equal(response.status, 400)
+  })
+})
+
+test('a malformed Host is a 400 and leaves the process serving', async () => {
+  await withApi(async base => {
+    const port = Number(new URL(base).port)
+    const status = await new Promise<number>((resolve, reject) => {
+      const request = requestHttp({ hostname: '127.0.0.1', port, path: '/api/state', headers: { Host: '[bad' } }, response => {
+        response.resume()
+        resolve(response.statusCode ?? 0)
+      })
+      request.on('error', reject)
+      request.end()
+    })
+    assert.equal(status, 400)
+    const health = await fetch(`${base}/api/healthz`)
+    assert.equal(health.status, 200)
   })
 })
 

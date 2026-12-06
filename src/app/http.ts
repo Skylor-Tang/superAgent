@@ -295,7 +295,14 @@ export function createApi(runtime: Runtime) {
 
   /** Handle one API call. Returns false when the path is not the API's, so the static server may take it. */
   return async function handle(request: IncomingMessage, response: ServerResponse): Promise<boolean> {
-    const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`)
+    let url: URL
+    try {
+      url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`)
+    } catch {
+      // A malformed Host or request target must not take the process down; it is a bad request, not an exception path.
+      json(response, 400, { error: 'Malformed request URL' })
+      return true
+    }
     if (!url.pathname.startsWith('/api/')) return false
     try {
       guard(request, runtime.allowedHosts)
