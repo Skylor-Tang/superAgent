@@ -31,15 +31,15 @@ export function SettingsPage({ notify, state, param, go }: PageProps) {
   const groupOf = (value: string | undefined): Group | undefined => value === 'sources' || sourceFocus ? 'sources'
     : GROUPS.find(item => item.value === value)?.value
   const [group, setGroup] = useState<Group>(() => groupOf(param) ?? 'policy')
+  const reveal = (): void => {
+    if (!window.matchMedia('(max-width: 860px)').matches) return
+    window.setTimeout(() => document.getElementById('settings-panel')?.scrollIntoView({ block: 'start' }), 50)
+  }
   useEffect(() => {
     const next = groupOf(param)
     if (next) { setGroup(next); reveal() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [param])
-  const reveal = (): void => {
-    if (!window.matchMedia('(max-width: 860px)').matches) return
-    window.setTimeout(() => document.getElementById('settings-panel')?.scrollIntoView({ block: 'start' }), 0)
-  }
   const choose = (value: Group): void => {
     setGroup(value)
     window.location.hash = `#/settings/${value}`

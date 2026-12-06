@@ -74,6 +74,7 @@ export function App() {
   const [help, setHelp] = useState(false)
   const [pendingRoute, setPendingRoute] = useState<{ page: PageId; param?: string; query?: URLSearchParams }>()
   const lastHash = useRef(window.location.hash)
+  const previousPage = useRef(route.page)
   const allowHash = useRef(false)
   const { toast, show } = useToast()
   const state = useQuery<State>(() => api.state(), [], 2_000)
@@ -183,8 +184,13 @@ export function App() {
   }
 
   // A page change is a new document context for a screen reader; keep the focus on it rather than on the nav button.
+  // Focusing must not undo a deep link's own scroll (for example Settings → System health), so only a real page change
+  // resets the content scroll.
   useEffect(() => {
-    document.getElementById('main-content')?.focus()
+    const content = document.getElementById('main-content')
+    content?.focus({ preventScroll: true })
+    if (previousPage.current !== route.page) content?.scrollTo({ top: 0 })
+    previousPage.current = route.page
   }, [route.page])
 
   const searchOpen = (searchFocus && !query.trim()) || (query.trim().length >= 2 && !!search.data)
