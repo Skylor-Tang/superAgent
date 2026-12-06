@@ -14,6 +14,7 @@ import type { Runtime } from './runtime.ts'
 import { createViews, type Views } from './views.ts'
 import type { SettingsBlock } from './policy.ts'
 import type { ProjectAdmin, ProjectsView, ProjectSummary, RoutedEvent } from './projects.ts'
+import type { RouterView } from './router-monitor.ts'
 import { RevisionConflict } from './settings.ts'
 import { LIMITS } from './limits.ts'
 import type { Decision, Ticket } from '../core/model.ts'
@@ -31,7 +32,7 @@ type ApiResult = ReturnType<Views[keyof Views]>
   | { ok: boolean; model: string; from: 'panel' | 'env'; latencyMs?: number; error?: string }
   | { closed: boolean; outcome: 'merged' | 'closed' }
   | Decision | Ticket | Reply | { text: string } | void
-  | ProjectsView | ProjectSummary | RoutedEvent
+  | ProjectsView | ProjectSummary | RoutedEvent | RouterView
 
 const MAX_BODY = 256 * 1024
 /** The panel is self-contained; these headers keep a local control surface from becoming an injection or framing target. */
@@ -294,6 +295,10 @@ export function createApi(runtime: Runtime, projects?: ProjectAdmin): ApiHandler
   }
 
   const get = (path: string, query: URLSearchParams): ApiResult => {
+    if (path === '/api/router') {
+      if (!projects) throw new HttpError(404, 'The project router is not available')
+      return projects.router()
+    }
     if (path === '/api/projects') {
       if (!projects) throw new HttpError(404, 'Project management is not available')
       return projects.list()

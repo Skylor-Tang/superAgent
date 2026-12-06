@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
+import type { RouterView } from './router-monitor.ts'
 
 /** One watched repository. `root` is the checkout a worker may act in; it is never inferred from a Ticket's work dir. */
 export interface ProjectRecord {
@@ -54,6 +55,8 @@ export interface ProjectAdmin {
   update(id: string, draft: Partial<ProjectDraft>): Promise<ProjectSummary>
   /** Route one inbound event to the project whose Source owns it. */
   route(source: string, event: RouteEvent, projectHint?: string): Promise<RoutedEvent>
+  /** Ingress routes, counters, and the bounded recent-event log. */
+  router(): RouterView
 }
 
 /** The fields a person can set after a project exists. */

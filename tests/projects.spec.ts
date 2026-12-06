@@ -142,6 +142,17 @@ test('the central router sends a GitHub event to the project that owns the repos
     assert.ok(threads.total >= 1, 'the target project received the Trigger')
     const other = await (await fetch(`${baseUrl}/api/threads?filter=all&project=default`)).json() as { total: number }
     assert.equal(other.total, 0, 'the default project did not receive it')
+    const monitor = await (await fetch(`${baseUrl}/api/router`)).json() as {
+      counters: { received: number; stored: number; errors: number }
+      routes: { projectId: string; identifier: string; enabled: boolean }[]
+      recent: { projectId?: string; result: string }[]
+    }
+    assert.equal(monitor.counters.received, 1)
+    assert.equal(monitor.counters.stored, 1)
+    assert.equal(monitor.counters.errors, 0)
+    assert.equal(monitor.routes.find(route => route.projectId === project.id)?.identifier, 'owner/portal')
+    assert.equal(monitor.routes.find(route => route.projectId === project.id)?.enabled, true)
+    assert.equal(monitor.recent[0]?.projectId, project.id)
   } finally {
     await new Promise<void>(done => { server.close(() => { done() }) })
     await host.stop()

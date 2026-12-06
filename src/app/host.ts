@@ -10,6 +10,7 @@ import { createApi, json, type ApiHandler } from './http.ts'
 import { Runtime, type RuntimeOptions } from './runtime.ts'
 import { createViews } from './views.ts'
 import { ProjectStore, type ProjectAdmin, type ProjectDraft, type ProjectRecord, type ProjectSummary, type ProjectsView, type RouteEvent, type RoutedEvent } from './projects.ts'
+import { RouterLog, type RouterRoute, type RouterView } from './router-monitor.ts'
 
 export interface ProjectHostOptions extends Omit<RuntimeOptions, 'stateDir' | 'projectRoot'> {
   baseStateDir: string
@@ -21,11 +22,13 @@ export class ProjectHost implements ProjectAdmin {
   private readonly runtimes = new Map<string, Runtime>()
   private readonly errors = new Map<string, string>()
   private readonly handlers = new Map<string, ApiHandler>()
+  private readonly routerLog: RouterLog
   private started = false
 
   constructor(options: ProjectHostOptions) {
     const { baseStateDir, ...runtimeOptions } = options
     this.store = new ProjectStore(baseStateDir)
+    this.routerLog = new RouterLog(baseStateDir)
     this.runtimeOptions = runtimeOptions
   }
 
@@ -88,15 +91,69 @@ export class ProjectHost implements ProjectAdmin {
    * enabled instance. The target Runtime still validates its own webhook secret and deduplicates by delivery id.
    */
   async route(source: string, event: RouteEvent, projectHint?: string): Promise<RoutedEvent> {
+    const at = new Date().toISOString()
+    try {
+      const target = this.resolveRoute(source, event, projectHint)
+      const runtime = this.runtimes.get(target.projectId)
+      if (!runtime) throw new Error(`Unknown project ${target.projectId}`)
+      const received = await runtime.registry.ingest(target.sourceId, event)
+      runtime.passes.wake()
+      this.routerLog.append({
+        at, source, sourceId: target.sourceId, projectId: target.projectId, projectName: target.projectName,
+        ...this.identifierOf(target.kind, event) ? { identifier: this.identifierOf(target.kind, event) } : {},
+        result: received,
+      })
+      return { projectId: target.projectId, received }
+    } catch (error) {
+      this.routerLog.append({
+        at, source, result: 'error', error: error instanceof Error ? error.message : String(error),
+        ...this.projectHint(projectHint) ? { projectId: projectHint!.trim() } : {},
+      })
+      throw error
+    }
+  }
+
+  /** The router's own status: every configured event Source, the last result on it, and the bounded event log. */
+  router(): RouterView {
+    const { counters, recent } = this.routerLog.view()
+    const routes: RouterRoute[] = []
+    for (const record of this.store.all()) {
+      const runtime = this.runtimes.get(record.id)
+      if (!runtime) continue
+      for (const instance of runtime.registry.instances()) {
+        if (!instance.kind.ingest) continue
+        const last = recent.find(event => event.projectId === record.id && event.sourceId === instance.id)
+        routes.push({
+          projectId: record.id,
+          projectName: record.name,
+          sourceId: instance.id,
+          kind: instance.kind.id,
+          identifier: this.routeIdentifier(instance.kind.id, instance.config),
+          enabled: instance.enabled,
+          ...last ? {
+            lastAt: last.at,
+            lastResult: last.result,
+            ...last.error ? { lastError: last.error } : {},
+          } : {},
+        })
+      }
+    }
+    return { counters, routes, recent }
+  }
+
+  private resolveRoute(source: string, event: RouteEvent, projectHint?: string): {
+    projectId: string; projectName: string; sourceId: string; kind: string
+  } {
     const hint = projectHint?.trim()
     if (hint) {
       const runtime = this.runtimes.get(hint)
       if (!runtime) throw new Error(`Unknown project ${hint}`)
       const instance = runtime.registry.instances().find(item => item.enabled && (item.id === source || item.kind.id === source))
       if (!instance) throw new Error(`Project ${hint} has no enabled ${source} Source`)
-      return this.dispatch(hint, instance.id, event)
+      const record = this.store.get(hint)
+      return { projectId: hint, projectName: record?.name ?? hint, sourceId: instance.id, kind: instance.kind.id }
     }
-    const candidates: { projectId: string; sourceId: string }[] = []
+    const candidates: { projectId: string; projectName: string; sourceId: string; kind: string }[] = []
     for (const record of this.store.all()) {
       const runtime = this.runtimes.get(record.id)
       if (!runtime) continue
@@ -104,10 +161,10 @@ export class ProjectHost implements ProjectAdmin {
         if (!instance.enabled) continue
         if (instance.id !== source && instance.kind.id !== source) continue
         if (!this.matches(instance.kind.id, instance.config, event)) continue
-        candidates.push({ projectId: record.id, sourceId: instance.id })
+        candidates.push({ projectId: record.id, projectName: record.name, sourceId: instance.id, kind: instance.kind.id })
       }
     }
-    if (candidates.length === 1) return this.dispatch(candidates[0]!.projectId, candidates[0]!.sourceId, event)
+    if (candidates.length === 1) return candidates[0]!
     if (!candidates.length) throw new Error(`No project accepts this ${source} event`)
     throw new Error(`Several projects accept this ${source} event; name one with X-Superagent-Project`)
   }
@@ -123,12 +180,28 @@ export class ProjectHost implements ProjectAdmin {
     return typeof fullName === 'string' && fullName.toLowerCase() === repo.toLowerCase()
   }
 
-  private async dispatch(projectId: string, sourceId: string, event: RouteEvent): Promise<RoutedEvent> {
-    const runtime = this.runtimes.get(projectId)
-    if (!runtime) throw new Error(`Unknown project ${projectId}`)
-    const received = await runtime.registry.ingest(sourceId, event)
-    runtime.passes.wake()
-    return { projectId, received }
+  private identifierOf(kind: string, event: RouteEvent): string | undefined {
+    if (kind !== 'github') return undefined
+    const repository = event.payload.repository
+    const fullName = repository && typeof repository === 'object'
+      ? (repository as Record<string, unknown>).full_name
+      : undefined
+    return typeof fullName === 'string' ? fullName : undefined
+  }
+
+  private routeIdentifier(kind: string, config: Record<string, unknown>): string {
+    if (kind === 'github') return typeof config.repo === 'string' ? config.repo : '—'
+    if (kind === 'hook') {
+      const threads = Array.isArray(config.threads) ? config.threads : []
+      const ids = threads.flatMap(thread => thread && typeof thread === 'object' && typeof (thread as Record<string, unknown>).id === 'string'
+        ? [(thread as Record<string, unknown>).id as string] : [])
+      return ids.length ? ids.join(', ') : '—'
+    }
+    return '—'
+  }
+
+  private projectHint(projectHint?: string): boolean {
+    return !!projectHint?.trim()
   }
 
   private summary(record: ProjectRecord): ProjectSummary {

@@ -5,7 +5,7 @@
 原仓库 [deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype) 是 DeepSeek Harness 的插件，
 依赖一个闭源宿主。这里把它的**领域规则**完整复现成一个可以真正跑起来、点得动、读得懂的单进程系统：
 两个运行时依赖（官方 `openai` SDK 用于研判与 worker 的模型调用，`tar` 用于完整状态归档）、Node 原生 `node:sqlite` 与原生 HTTP、
-123 个测试、一个六页的控制台。
+124 个测试、一个六页的控制台。
 
 ![总览](docs/shots/overview.png)
 
@@ -48,7 +48,7 @@ npm start
 
 ### 中央 Router
 
-多个项目不必各自暴露一个 webhook URL。使用 **设置 → 项目 → 中央入口** 的地址：
+多个项目不必各自暴露一个 webhook URL。使用 **设置 → Router** 的地址：
 
 ```text
 POST /api/router/github/events
@@ -59,6 +59,13 @@ POST /api/router/hook/events
 - **Hook**：请求头带 `X-Superagent-Project: <项目 id>`；只有一个 Hook Source 时也可以省略。
 - 目标项目仍会执行自己的来源启用检查、webhook 密钥校验、delivery id 去重与准入规则。
 - 旧的 `/api/sources/<id>/events?project=<id>` 仍保留，适合只想给单个项目配独立入口的部署。
+
+**设置 → Router** 是这个入口的配置与监控面板：
+
+- 复制 GitHub / Hook 的中央 URL；
+- 看收到、已存储、重复、已过滤、已忽略与错误计数；
+- 看每个项目、每个 Source 的路由键（GitHub 仓库、Hook 线程）与最近结果；
+- 看最近 200 条入口事件；记录写入 `router-events.json`，重启后仍在。
 
 ### 用容器运行
 
@@ -175,7 +182,8 @@ src/core/          领域层：不碰 I/O，不知道「房间」「PR」是什�
   reasons.ts       决定理由的代码与模板
 src/app/           适配层：Store / Effects / Outbox / Registry / Sources / Assessor / Executor / Runtime
   projects.ts      项目注册表（projects.json）与项目摘要
-  host.ts          每个项目一个独立 Runtime，按请求选择
+  host.ts          每个项目一个独立 Runtime，按请求选择；中央入口路由
+  router-monitor.ts 中央入口的持久化事件记录与计数
   store.ts         SQLite；JSON 记录 + 少量索引列（active / open）
   effects.ts       持久化副作用队列（提交后执行、指数退避、Later 不记失败）
   outbox.ts        回复回执的唯一写入者；同工单同会话保序
@@ -184,7 +192,7 @@ src/app/           适配层：Store / Effects / Outbox / Registry / Sources / A
   executor.ts      worker：目录、准备命令、报告、review 线程
   sources/         forum（内建对话）+ hook（Webhook）+ github（Issue/PR/评论/CI），都是真正的 Source
 src/web/           React 控制台（六个页面、一套设计变量）
-tests/             123 个测试：领域规则 + 端到端闭环
+tests/             124 个测试：领域规则 + 端到端闭环
 docs/              核心思想解读、复现对照、截图
 DESIGN.md          面板的设计变量与规则
 ```
@@ -291,14 +299,15 @@ GitHub 实例默认关闭，因为写回需要凭据。开启它的四步，全�
 ## 验证
 
 ```bash
-npm test        # 123 个测试
+npm test        # 124 个测试
 npx tsc --noEmit
 npm run web:build
 ```
 
 - `tests/core.spec.ts`：门禁与准入表、批处理、订阅归属、退回、停止、恢复、Mandate 复核、策略变更、超时、阶段表、幂等
 - `tests/pipeline.spec.ts`：真 SQLite 上跑完整闭环（房间发帖 → 决定 → 工单 → worker → 回复、暂停、恢复）
-- `tests/projects.spec.ts`：项目注册、隔离、根目录校验与多项目 API
+- `tests/projects.spec.ts`：项目注册、隔离、根目录校验与中央路由 API
+- `tests/router.spec.ts`：中央 Router 的计数与最近事件在重启后保留
 
 ## 这是复现，不是原项目
 

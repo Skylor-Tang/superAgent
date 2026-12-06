@@ -26,6 +26,7 @@ export function OverviewPage({ go, reload, state, projects, activeProject, switc
   const { t } = useLocale()
   const domain = useDomain()
   const overview = useQuery(() => api.overview(), [], 3_000)
+  const router = useQuery(() => api.router(), [], 5_000)
   const data = overview.data
 
   const need = data?.needsPerson.length ?? 0
@@ -190,6 +191,25 @@ export function OverviewPage({ go, reload, state, projects, activeProject, switc
                 { label: t('ov.bar.ignored'), value: flow.ignored, tone: 'grey' },
                 { label: t('ov.bar.unavailable'), value: flow.unavailable, tone: 'red' },
               ]} />
+            </div>
+          </Card>
+
+          <Card>
+            <CardHead title={t('st.group.router')} hint={t('st.group.router.hint')}
+              right={<Btn size="sm" variant="ghost" onClick={() => go('settings', 'router')}>{t('rt.routes')}<Icon name="chevron" size={12} /></Btn>} />
+            <div className="card-body">
+              <div className="router-stats" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+                {([
+                  ['received', t('rt.received')], ['stored', t('rt.stored')], ['errors', t('rt.errors')],
+                ] as const).map(([key, text]) => (
+                  <div className={`router-stat ${key === 'errors' && (router.data?.counters.errors ?? 0) ? 'problem' : ''}`} key={key}>
+                    <span className="k">{text}</span><b className="v num">{router.data?.counters[key] ?? 0}</b>
+                  </div>
+                ))}
+              </div>
+              <div className="faint" style={{ fontSize: 11, marginTop: 8 }}>
+                {t('rt.last')}: {router.data?.counters.lastAt ? timeAgo(router.data.counters.lastAt, t) : '—'}
+              </div>
             </div>
           </Card>
 

@@ -301,6 +301,34 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--focus); outline
 .card-foot { padding: 10px 14px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--fg-muted); }
 .card-foot .row > span:first-child { white-space: nowrap; }
 
+/* 中央 Router：入口、流量与最近事件 */
+.router-endpoint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.router-endpoint code { font-size: 11px; color: var(--fg-muted); }
+.router-stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.router-stat {
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  display: grid;
+  gap: 2px;
+}
+.router-stat .k { font-size: 10.5px; color: var(--fg-faint); }
+.router-stat .v { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
+.router-stat.problem { border-color: color-mix(in srgb, var(--red) 35%, var(--line)); }
+.router-stat.problem .v, .err { color: var(--red); }
+.err { word-break: break-word; }
+
 /* 项目切换与多项目组合 */
 .project-switch {
   display: inline-flex;
@@ -834,6 +862,9 @@ input, textarea, select { min-width: 0; }
   .project-switch select { width: 112px; }
   .portfolio-grid { grid-template-columns: minmax(0, 1fr); }
   .project-list-title .hint { display: none; }
+  .router-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .router-endpoint { align-items: flex-start; flex-direction: column; }
+  .router-endpoint .btn { align-self: flex-end; }
   .content { padding: 14px 14px 32px; }
   .card-head h2 { max-width: 100%; }
   .card-head .hint { display: none; }

@@ -8,15 +8,16 @@ import { activeProject, api, setProject, useQuery } from '../api.ts'
 import type { PageProps } from '../page.ts'
 import { useLocale } from '../locale.tsx'
 import { useDirtyDraft } from '../dirty.ts'
-import { Btn, Card, CardHead, Chip, Confirm, Empty, Icon, LoadError, Segmented, useDomain, ago, fullTime } from '../ui.tsx'
+import { Btn, Card, CardHead, Chip, Confirm, Empty, Icon, LoadError, Segmented, copyText, useDomain, ago, fullTime } from '../ui.tsx'
 import type { FieldSpec, LlmEndpointView, SecretView, SettingsView } from '../types.ts'
 import type { MessageKey } from '../locales/zh.ts'
 
-type Group = 'project' | 'policy' | 'eval' | 'executor' | 'sources' | 'llm' | 'history' | 'health'
+type Group = 'project' | 'router' | 'policy' | 'eval' | 'executor' | 'sources' | 'llm' | 'history' | 'health'
 
 /** The sections, in the order a person sets the system up: what may be done, how it is judged, and by which model. */
 const GROUPS: { value: Group; label: MessageKey; hint: MessageKey }[] = [
   { value: 'project', label: 'st.group.project', hint: 'st.group.project.hint' },
+  { value: 'router', label: 'st.group.router', hint: 'st.group.router.hint' },
   { value: 'policy', label: 'st.group.policy', hint: 'st.group.policy.hint' },
   { value: 'eval', label: 'st.group.eval', hint: 'st.group.eval.hint' },
   { value: 'executor', label: 'st.group.executor', hint: 'st.group.executor.hint' },
@@ -80,6 +81,7 @@ export function SettingsPage({ notify, state, param, go, switchProject }: PagePr
             <>
               {/* Keep every group mounted: switching sections must not throw away an unsaved draft. */}
               <div hidden={group !== 'project'}><ProjectForm notify={notify} reload={view.reload} switchProject={switchProject} /></div>
+              <div hidden={group !== 'router'}><RouterPanel notify={notify} go={go} /></div>
               <div hidden={group !== 'policy'}><PolicyForm data={data} notify={notify} reload={view.reload} /></div>
               <div hidden={group !== 'eval'}><EvalForm data={data} notify={notify} reload={view.reload} /></div>
               <div hidden={group !== 'executor'}><ExecutorForm data={data} notify={notify} reload={view.reload} /></div>
@@ -92,6 +94,127 @@ export function SettingsPage({ notify, state, param, go, switchProject }: PagePr
         </div>
       </div>
     </>
+  )
+}
+
+/* ---------------------------------------------------------------- 中央 Router */
+
+function RouterPanel({ notify, go }: { notify: (text: string, error?: boolean) => void; go: PageProps['go'] }) {
+  const { t } = useLocale()
+  const router = useQuery(() => api.router(), [], 3_000)
+  const data = router.data
+  const github = `${window.location.origin}/api/router/github/events`
+  const hook = `${window.location.origin}/api/router/hook/events`
+  const copy = async (text: string) => {
+    try { await copyText(text); notify(t('rt.copied')) }
+    catch { notify(t('rt.copyFailed'), true) }
+  }
+  const label = (result: string): string => t(`rt.result.${result}` as MessageKey)
+  const tone = (result: string): 'teal' | 'red' | 'amber' | 'line' =>
+    result === 'stored' ? 'teal' : result === 'error' ? 'red' : result === 'duplicate' ? 'amber' : 'line'
+  const counters = data?.counters ?? { received: 0, stored: 0, duplicate: 0, filtered: 0, ignored: 0, errors: 0 }
+
+  return (
+    <div className="stack">
+      <Card>
+        <CardHead title={t('st.group.router')} hint={t('rt.hint')}
+          right={<div className="row" style={{ gap: 6 }}><Btn size="sm" variant="ghost" onClick={() => go('settings', 'sources')}>{t('nav.source')}</Btn><Btn size="sm" variant="ghost" onClick={router.reload}>{t('rt.refresh')}</Btn></div>} />
+        <div className="card-body stack">
+          <div className="grid cols-2">
+            <div className="router-endpoint">
+              <div className="grow" style={{ minWidth: 0 }}>
+                <div className="section-title"><h3>{t('rt.github')}</h3></div>
+                <code className="mono truncate" title={github}>{github}</code>
+              </div>
+              <Btn size="sm" onClick={() => void copy(github)}>{t('rt.copy')}</Btn>
+            </div>
+            <div className="router-endpoint">
+              <div className="grow" style={{ minWidth: 0 }}>
+                <div className="section-title"><h3>{t('rt.hook')}</h3></div>
+                <code className="mono truncate" title={hook}>{hook}</code>
+              </div>
+              <Btn size="sm" onClick={() => void copy(hook)}>{t('rt.copy')}</Btn>
+            </div>
+          </div>
+          <div className="tl-note">
+            <span className="mono">X-Superagent-Project</span>
+            <span className="muted"> · {t('st.router.hook.hint')}</span>
+          </div>
+          {router.error ? <LoadError message={router.error} onRetry={router.reload} /> : null}
+        </div>
+      </Card>
+
+      <Card>
+        <CardHead title={t('rt.traffic')} hint={counters.lastAt ? fullTime(counters.lastAt) : t('rt.empty.recent')} />
+        <div className="card-body">
+          <div className="router-stats">
+            {([
+              ['received', t('rt.received')], ['stored', t('rt.stored')], ['duplicate', t('rt.duplicate')],
+              ['filtered', t('rt.filtered')], ['ignored', t('rt.ignored')], ['errors', t('rt.errors')],
+            ] as const).map(([key, text]) => (
+              <div className={`router-stat ${key === 'errors' && counters.errors ? 'problem' : ''}`} key={key}>
+                <span className="k">{text}</span><b className="v num">{counters[key]}</b>
+              </div>
+            ))}
+          </div>
+        </div>
+      </Card>
+
+      <Card>
+        <CardHead title={t('rt.routes')} hint={t('rt.routes.hint')} />
+        <div className="card-body tight scroll-x">
+          {!data?.routes.length ? <Empty title={t('rt.empty.routes')} /> : (
+            <table className="rows responsive">
+              <thead><tr>
+                <th>{t('rt.column.project')}</th><th>{t('rt.column.source')}</th><th>{t('rt.column.identifier')}</th>
+                <th>{t('rt.column.enabled')}</th><th className="right">{t('rt.column.last')}</th>
+              </tr></thead>
+              <tbody>
+                {data.routes.map(route => (
+                  <tr key={`${route.projectId}:${route.sourceId}`}>
+                    <td data-label={t('rt.column.project')}><div className="primary">{route.projectName}</div><div className="secondary mono">{route.projectId}</div></td>
+                    <td data-label={t('rt.column.source')}><div className="mono">{route.kind}</div>{route.sourceId !== route.kind ? <div className="secondary mono">{route.sourceId}</div> : null}</td>
+                    <td data-label={t('rt.column.identifier')} className="mono">{route.identifier}</td>
+                    <td data-label={t('rt.column.enabled')}><Chip tone={route.enabled ? 'teal' : 'line'}>{route.enabled ? t('rt.enabled') : t('rt.disabled')}</Chip></td>
+                    <td data-label={t('rt.column.last')} className="right faint nowrap">
+                      {route.lastResult ? <>{label(route.lastResult)} · {ago(route.lastAt, t)}</> : '—'}
+                      {route.lastError ? <div className="err">{route.lastError}</div> : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </Card>
+
+      <Card>
+        <CardHead title={t('rt.recent')} hint={t('rt.recent.hint')} />
+        <div className="card-body tight scroll-x">
+          {!data?.recent.length ? <Empty title={t('rt.empty.recent')} /> : (
+            <table className="rows responsive">
+              <thead><tr>
+                <th>{t('rt.column.time')}</th><th>{t('rt.column.source')}</th><th>{t('rt.column.project')}</th>
+                <th>{t('rt.column.result')}</th><th>{t('rt.column.detail')}</th>
+              </tr></thead>
+              <tbody>
+                {data.recent.slice(0, 50).map((event, index) => (
+                  <tr key={`${event.at}-${index}`}>
+                    <td data-label={t('rt.column.time')} className="faint nowrap">{fullTime(event.at)}</td>
+                    <td data-label={t('rt.column.source')} className="mono">{event.source}{event.sourceId && event.sourceId !== event.source ? ` · ${event.sourceId}` : ''}</td>
+                    <td data-label={t('rt.column.project')} className="mono">{event.projectName ?? event.projectId ?? '—'}</td>
+                    <td data-label={t('rt.column.result')}><Chip tone={tone(event.result)}>{label(event.result)}</Chip></td>
+                    <td data-label={t('rt.column.detail')} className="secondary">
+                      {event.error ? <span className="err">{event.error}</span> : event.identifier ?? '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </Card>
+    </div>
   )
 }
 
@@ -202,24 +325,6 @@ function ProjectForm({ notify, reload, switchProject }: { notify: (text: string,
               </div>
             </>
           ) : null}
-        </div>
-      </Card>
-
-      <Card>
-        <CardHead title={t('st.router.title')} hint={t('st.router.hint')} />
-        <div className="card-body stack">
-          <div className="stack tight">
-            <div className="section-title"><h3>{t('st.router.github')}</h3></div>
-            <code className="mono truncate" style={{ fontSize: 11.5 }}>{`${window.location.origin}/api/router/github/events`}</code>
-            <div className="hint">{t('st.router.github.hint')}</div>
-          </div>
-          <div className="sep" />
-          <div className="stack tight">
-            <div className="section-title"><h3>{t('st.router.hook')}</h3></div>
-            <code className="mono truncate" style={{ fontSize: 11.5 }}>{`${window.location.origin}/api/router/hook/events`}</code>
-            <div className="hint">{t('st.router.hook.hint')}</div>
-            <div className="faint mono" style={{ fontSize: 11 }}>{t('st.router.project')}: {currentId ?? '—'}</div>
-          </div>
         </div>
       </Card>
 

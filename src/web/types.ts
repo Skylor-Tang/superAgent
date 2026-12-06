@@ -25,6 +25,43 @@ export interface ProjectsView {
   defaultId: string
 }
 
+export type RouterResult = 'stored' | 'duplicate' | 'filtered' | 'ignored' | 'error'
+export interface RouterCounters {
+  received: number
+  stored: number
+  duplicate: number
+  filtered: number
+  ignored: number
+  errors: number
+  lastAt?: string
+}
+export interface RouterRoute {
+  projectId: string
+  projectName: string
+  sourceId: string
+  kind: string
+  identifier: string
+  enabled: boolean
+  lastAt?: string
+  lastResult?: RouterResult
+  lastError?: string
+}
+export interface RouterRecord {
+  at: string
+  source: string
+  sourceId?: string
+  projectId?: string
+  projectName?: string
+  identifier?: string
+  result: RouterResult
+  error?: string
+}
+export interface RouterView {
+  counters: RouterCounters
+  routes: RouterRoute[]
+  recent: RouterRecord[]
+}
+
 export interface Stage {
   stage: 'person' | 'working' | 'idle' | 'ended'
   action?: 'delivery' | 'answer' | 'review' | 'blocked' | 'failed' | 'queued'
