@@ -109,6 +109,12 @@ function RouterPanel({ notify, go }: { notify: (text: string, error?: boolean) =
     try { await copyText(text); notify(t('rt.copied')) }
     catch { notify(t('rt.copyFailed'), true) }
   }
+  const configure = (projectId: string): void => {
+    // Source settings are project-scoped. Select the project, land on Sources, and let the shell loads from that state.
+    setProject(projectId)
+    window.location.hash = '#/settings/sources'
+    window.location.reload()
+  }
   const label = (result: string): string => t(`rt.result.${result}` as MessageKey)
   const tone = (result: string): 'teal' | 'red' | 'amber' | 'line' =>
     result === 'stored' ? 'teal' : result === 'error' ? 'red' : result === 'duplicate' ? 'amber' : 'line'
@@ -167,7 +173,7 @@ function RouterPanel({ notify, go }: { notify: (text: string, error?: boolean) =
             <table className="rows responsive">
               <thead><tr>
                 <th>{t('rt.column.project')}</th><th>{t('rt.column.source')}</th><th>{t('rt.column.identifier')}</th>
-                <th>{t('rt.column.enabled')}</th><th className="right">{t('rt.column.last')}</th>
+                <th>{t('rt.column.enabled')}</th><th>{t('rt.column.last')}</th><th className="right">{t('rt.column.action')}</th>
               </tr></thead>
               <tbody>
                 {data.routes.map(route => (
@@ -176,9 +182,12 @@ function RouterPanel({ notify, go }: { notify: (text: string, error?: boolean) =
                     <td data-label={t('rt.column.source')}><div className="mono">{route.kind}</div>{route.sourceId !== route.kind ? <div className="secondary mono">{route.sourceId}</div> : null}</td>
                     <td data-label={t('rt.column.identifier')} className="mono">{route.identifier}</td>
                     <td data-label={t('rt.column.enabled')}><Chip tone={route.enabled ? 'teal' : 'line'}>{route.enabled ? t('rt.enabled') : t('rt.disabled')}</Chip></td>
-                    <td data-label={t('rt.column.last')} className="right faint nowrap">
+                    <td data-label={t('rt.column.last')} className="faint nowrap">
                       {route.lastResult ? <>{label(route.lastResult)} · {ago(route.lastAt, t)}</> : '—'}
                       {route.lastError ? <div className="err">{route.lastError}</div> : null}
+                    </td>
+                    <td data-label={t('rt.column.action')} className="right">
+                      <Btn size="sm" variant="ghost" onClick={() => configure(route.projectId)}>{t('rt.configure')}</Btn>
                     </td>
                   </tr>
                 ))}

@@ -65,6 +65,7 @@ POST /api/router/hook/events
 - 复制 GitHub / Hook 的中央 URL；
 - 看收到、已存储、重复、已过滤、已忽略与错误计数；
 - 看每个项目、每个 Source 的路由键（GitHub 仓库、Hook 线程）与最近结果；
+- 每行「配置来源」会切到该项目并打开 Sources，改完立即影响下一批事件；
 - 看最近 200 条入口事件；记录写入 `router-events.json`，重启后仍在。
 
 ### 用容器运行
