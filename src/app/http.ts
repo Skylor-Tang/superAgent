@@ -54,6 +54,17 @@ const json = (response: ServerResponse, status: number, body: ApiResult | { erro
   response.end(text)
 }
 
+/** Read a ticket-owned artifact from the executor's recorded directory; never from a path in the URL. */
+const ticketArtifact = (runtime: Runtime, id: string, name: 'RESULT.md' | 'worker.log'): string => {
+  const ticket = runtime.store.tickets.get(id)
+  if (!ticket?.execution) throw new HttpError(404, 'Unknown ticket or no execution directory')
+  try {
+    return readFileSync(join(ticket.execution.directory, name), 'utf8').slice(0, 256 * 1024)
+  } catch {
+    throw new HttpError(404, `This ticket has no ${name} yet`)
+  }
+}
+
 const readBody = async (request: IncomingMessage): Promise<{ body: Record<string, unknown>; raw: string }> => {
   const chunks: Buffer[] = []
   let size = 0
@@ -270,20 +281,10 @@ export function createApi(runtime: Runtime) {
       if (!view.ref) throw new HttpError(404, 'Unknown thread')
       return view
     }
-    /** A ticket-owned file is read only from the directory the executor recorded, never from a path in the URL. */
-    const artifact = (id: string, name: 'RESULT.md' | 'worker.log'): { text: string } => {
-      const ticket = runtime.store.tickets.get(id)
-      if (!ticket?.execution) throw new HttpError(404, 'Unknown ticket or no execution directory')
-      try {
-        return { text: readFileSync(join(ticket.execution.directory, name), 'utf8').slice(0, 256 * 1024) }
-      } catch {
-        throw new HttpError(404, `This ticket has no ${name} yet`)
-      }
-    }
     const result = path.match(/^\/api\/tickets\/([^/]+)\/result$/)
-    if (result) return artifact(decodeURIComponent(result[1]!), 'RESULT.md')
+    if (result) return { text: ticketArtifact(runtime, decodeURIComponent(result[1]!), 'RESULT.md') }
     const log = path.match(/^\/api\/tickets\/([^/]+)\/log$/)
-    if (log) return artifact(decodeURIComponent(log[1]!), 'worker.log')
+    if (log) return { text: ticketArtifact(runtime, decodeURIComponent(log[1]!), 'worker.log') }
     const ticket = path.match(/^\/api\/tickets\/([^/]+)$/)
     if (ticket) {
       const view = views.ticket(decodeURIComponent(ticket[1]!))
@@ -322,6 +323,19 @@ export function createApi(runtime: Runtime) {
         } finally {
           rmSync(directory, { recursive: true, force: true })
         }
+        return true
+      }
+      const download = url.pathname.match(/^\/api\/tickets\/([^/]+)\/(result|log)$/)
+      if (download && request.method === 'GET' && url.searchParams.get('download') === '1') {
+        const name = download[2] === 'result' ? 'RESULT.md' : 'worker.log'
+        const text = ticketArtifact(runtime, decodeURIComponent(download[1]!), name)
+        response.writeHead(200, {
+          ...SECURITY_HEADERS,
+          'content-type': 'text/plain; charset=utf-8',
+          'content-disposition': `attachment; filename="${name}"`,
+          'cache-control': 'no-store',
+        })
+        response.end(text)
         return true
       }
       if (request.method === 'GET') {

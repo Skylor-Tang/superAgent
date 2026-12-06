@@ -585,6 +585,8 @@ export const zh = {
   'ex.assign.reason': '（{reason}）',
   'ex.assign.empty': '还没有派工',
   'ex.log.view': '查看 worker 日志',
+  'ex.result.download': '下载 RESULT.md',
+  'ex.log.download': '下载 worker.log',
   'ex.result.view': '查看产物 RESULT.md',
   'ex.note.title': '给 worker 的一句话',
   'ex.note.hint': '作为上下文输入，不授予任何权限',

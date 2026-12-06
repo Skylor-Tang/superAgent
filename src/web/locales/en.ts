@@ -583,6 +583,8 @@ export const en = {
   'ex.assign.reason': ' ({reason})',
   'ex.assign.empty': 'No assignment yet',
   'ex.log.view': 'View worker log',
+  'ex.result.download': 'Download RESULT.md',
+  'ex.log.download': 'Download worker.log',
   'ex.result.view': 'View RESULT.md',
   'ex.note.title': 'A line for the worker',
   'ex.note.hint': 'Sent as context; it grants nothing',
