@@ -19,7 +19,7 @@ export function TriggerPage({ param, go, notify, query }: PageProps) {
   useEffect(() => { setLimit(100) }, [filter])
   const [selected, setSelected] = useState<string | undefined>(param)
   const [confirmUnsubscribe, setConfirmUnsubscribe] = useState(false)
-  const [older, setOlder] = useState<TriggerRow[]>([])
+  const [archive, setArchive] = useState<TriggerRow[]>([])
   const [hasMore, setHasMore] = useState<boolean | undefined>()
   const [loadingOlder, setLoadingOlder] = useState(false)
   const selectedRef = useRef(selected)
@@ -48,8 +48,24 @@ export function TriggerPage({ param, go, notify, query }: PageProps) {
 
   const detail = useQuery(
     () => selected ? api.thread(selected) : Promise.resolve(undefined), [selected], 3_000)
-  const triggers = [...detail.data?.triggers ?? [], ...older]
+  const merge = (current: TriggerRow[], incoming: TriggerRow[]): TriggerRow[] => {
+    const byId = new Map(current.map(trigger => [trigger.id, trigger]))
+    let changed = false
+    for (const trigger of incoming) {
+      if (!byId.has(trigger.id)) changed = true
+      byId.set(trigger.id, trigger)
+    }
+    if (!changed) return current
+    return [...byId.values()].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))
+  }
+  const triggers = archive.length ? archive : detail.data?.triggers ?? []
   const canLoadOlder = hasMore ?? detail.data?.hasMore ?? false
+  useEffect(() => { setArchive([]); setHasMore(undefined) }, [selected])
+  useEffect(() => {
+    const data = detail.data
+    if (!data || data.key !== selected) return
+    setArchive(current => merge(current, data.triggers))
+  }, [detail.data, selected])
   const loadOlder = async (): Promise<void> => {
     const oldest = triggers.at(-1)
     if (!selected || !oldest || loadingOlder) return
@@ -58,7 +74,7 @@ export function TriggerPage({ param, go, notify, query }: PageProps) {
     try {
       const page = await api.thread(key, `${oldest.at}|${oldest.id}`)
       if (selectedRef.current !== key) return
-      setOlder(current => [...current, ...page.triggers])
+      setArchive(current => merge(current, page.triggers))
       setHasMore(page.hasMore)
     } catch (error) { notify(String(error), true) }
     finally { setLoadingOlder(false) }
