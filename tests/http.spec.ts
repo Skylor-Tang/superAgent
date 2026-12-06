@@ -70,6 +70,17 @@ test('the backup endpoint returns a consistent SQLite file', async () => {
   })
 })
 
+test('the full backup endpoint returns a gzip archive', async () => {
+  await withApi(async base => {
+    const response = await fetch(`${base}/api/backup?full=1`)
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('content-type'), 'application/gzip')
+    assert.match(response.headers.get('content-disposition') ?? '', /attachment; filename="superagent-state-.*\.tar\.gz"/)
+    const bytes = Buffer.from(await response.arrayBuffer())
+    assert.deepEqual([...bytes.subarray(0, 2)], [0x1f, 0x8b], 'a gzip header')
+  })
+})
+
 test('receipt pruning validates its window and reports what it did', async () => {
   await withApi(async base => {
     const bad = await post(base, '/api/maintenance/prune-receipts', { days: 0 })
