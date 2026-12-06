@@ -64,11 +64,30 @@ server.listen(port, host, () => {
   console.log(`auth    ${auth ? `basic (${auth.user})` : 'off · loopback only'}`)
 })
 
+let shuttingDown = false
 const shutdown = async (signal: string) => {
+  if (shuttingDown) return
+  shuttingDown = true
   console.log(`\n${signal}: stopping`)
-  server.close()
-  await runtime.stop()
-  process.exit(0)
+  // A worker or effect that never settles must not turn a stop into an unbounded hang. The container gets 30 seconds;
+  // leave a few seconds for SQLite to flush before the supervisor's hard stop.
+  const force = setTimeout(() => {
+    console.error('superagent: shutdown timed out; exiting')
+    process.exit(1)
+  }, 15_000)
+  force.unref()
+  let code = 0
+  try {
+    server.close()
+    server.closeAllConnections()
+    await runtime.stop()
+  } catch (error) {
+    code = 1
+    console.error('superagent: shutdown failed:', error instanceof Error ? error.message : error)
+  } finally {
+    clearTimeout(force)
+    process.exit(code)
+  }
 }
 process.on('SIGINT', () => { void shutdown('SIGINT') })
 process.on('SIGTERM', () => { void shutdown('SIGTERM') })
