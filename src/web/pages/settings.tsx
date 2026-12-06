@@ -537,13 +537,16 @@ function FieldEditor({ field, value, onChange, secret }: {
                   <span className="track" /><span style={{ fontSize: 11.5 }}>{pick(asLocalized(column.label))}</span>
                 </label>
               ) : (
-                <input key={column.key} value={String(row[column.key] ?? '')} placeholder={column.placeholder ?? pick(asLocalized(column.label))}
-                  aria-label={pick(asLocalized(column.label))}
-                  onChange={event => {
-                    const next = [...rows]
-                    next[index] = { ...row, [column.key]: event.target.value }
-                    onChange(next)
-                  }} />
+                <label className="row-field" key={column.key}>
+                  <span>{pick(asLocalized(column.label))}</span>
+                  <input value={String(row[column.key] ?? '')} placeholder={column.placeholder ?? pick(asLocalized(column.label))}
+                    aria-label={pick(asLocalized(column.label))}
+                    onChange={event => {
+                      const next = [...rows]
+                      next[index] = { ...row, [column.key]: event.target.value }
+                      onChange(next)
+                    }} />
+                </label>
               ))}
               <Btn size="sm" variant="ghost" onClick={() => onChange(rows.filter((_, i) => i !== index))}>{t('st.delete')}</Btn>
             </div>
