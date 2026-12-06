@@ -479,8 +479,9 @@ input[readonly] { background: var(--surface-2); color: var(--fg-muted); }
 input, textarea, select { min-width: 0; }
 
 .switch {
-  display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 12.5px;
+  display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 12.5px; flex: none;
 }
+.switch > span:last-child { white-space: nowrap; }
 .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
 .switch .track {
   width: 32px; height: 18px; border-radius: 999px; background: var(--line-2); position: relative;
@@ -653,6 +654,7 @@ input, textarea, select { min-width: 0; }
 .rule textarea { min-height: 54px; font-size: 12px; }
 .table-editor { display: grid; gap: 6px; }
 .table-editor .r { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)) auto; gap: 6px; align-items: center; }
+.table-editor .r > .btn { justify-self: end; }
 .admission { width: 100%; border-collapse: collapse; font-size: 11.5px; table-layout: fixed; }
 .admission th, .admission td { padding: 6px 6px; border-bottom: 1px solid var(--line); text-align: left; overflow: hidden; text-overflow: ellipsis; }
 .admission th { font-weight: 500; color: var(--fg-faint); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; }
