@@ -164,6 +164,17 @@ test('a disabled Source refuses a panel post', async () => {
   })
 })
 
+test('ticket artifact endpoints refuse a missing ticket without leaking a path', async () => {
+  await withApi(async base => {
+    for (const kind of ['result', 'log']) {
+      const response = await fetch(`${base}/api/tickets/does-not-exist/${kind}`)
+      assert.equal(response.status, 404)
+      const body = await response.json() as { error?: string }
+      assert.ok(!(body.error ?? '').includes('/'), 'the error does not expose a filesystem path')
+    }
+  })
+})
+
 test('a malformed percent escape is a 400, not an internal error', async () => {
   await withApi(async base => {
     const response = await fetch(`${base}/api/tickets/%E0%A4%A`)

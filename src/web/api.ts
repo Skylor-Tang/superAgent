@@ -32,6 +32,7 @@ export const api = {
   tickets: (filter: string, limit = 100, offset = 0) => request<{ items: TicketRow[]; total: number }>(`/api/tickets?filter=${filter}&limit=${limit}&offset=${offset}`),
   ticket: (id: string) => request<TicketDetail>(`/api/tickets/${encodeURIComponent(id)}`),
   ticketResult: (id: string) => request<{ text: string }>(`/api/tickets/${encodeURIComponent(id)}/result`),
+  ticketLog: (id: string) => request<{ text: string }>(`/api/tickets/${encodeURIComponent(id)}/log`),
   stop: (id: string, reason?: string) => request<TicketRow>(`/api/tickets/${encodeURIComponent(id)}/stop`, { method: 'POST', body: JSON.stringify({ reason }) }),
   retry: (id: string) => request<TicketRow>(`/api/tickets/${encodeURIComponent(id)}/retry`, { method: 'POST', body: '{}' }),
   status: (id: string) => request<{ asked: boolean }>(`/api/tickets/${encodeURIComponent(id)}/status`, { method: 'POST', body: '{}' }),

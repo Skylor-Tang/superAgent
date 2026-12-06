@@ -264,17 +264,20 @@ export function createApi(runtime: Runtime) {
       if (!view.ref) throw new HttpError(404, 'Unknown thread')
       return view
     }
-    const result = path.match(/^\/api\/tickets\/([^/]+)\/result$/)
-    if (result) {
-      const ticket = runtime.store.tickets.get(decodeURIComponent(result[1]!))
+    /** A ticket-owned file is read only from the directory the executor recorded, never from a path in the URL. */
+    const artifact = (id: string, name: 'RESULT.md' | 'worker.log'): { text: string } => {
+      const ticket = runtime.store.tickets.get(id)
       if (!ticket?.execution) throw new HttpError(404, 'Unknown ticket or no execution directory')
       try {
-        const text = readFileSync(join(ticket.execution.directory, 'RESULT.md'), 'utf8')
-        return { text: text.slice(0, 256 * 1024) }
+        return { text: readFileSync(join(ticket.execution.directory, name), 'utf8').slice(0, 256 * 1024) }
       } catch {
-        throw new HttpError(404, 'This ticket has no RESULT.md yet')
+        throw new HttpError(404, `This ticket has no ${name} yet`)
       }
     }
+    const result = path.match(/^\/api\/tickets\/([^/]+)\/result$/)
+    if (result) return artifact(decodeURIComponent(result[1]!), 'RESULT.md')
+    const log = path.match(/^\/api\/tickets\/([^/]+)\/log$/)
+    if (log) return artifact(decodeURIComponent(log[1]!), 'worker.log')
     const ticket = path.match(/^\/api\/tickets\/([^/]+)$/)
     if (ticket) {
       const view = views.ticket(decodeURIComponent(ticket[1]!))

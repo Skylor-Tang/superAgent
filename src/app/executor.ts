@@ -373,6 +373,26 @@ export class LocalExecutor implements Executor {
     let stderr = ''
     let settled = false
     let aborting = false
+    /** Keep a chatty worker from exhausting host memory; the log keeps the useful tail. */
+    const append = (current: string, chunk: { toString(): string }): string => {
+      const text = String(chunk)
+      return current.length >= 512 * 1024 ? current : current + text.slice(0, 512 * 1024 - current.length)
+    }
+    const writeLog = (code: number | null): void => {
+      try {
+        const log = [
+          `at: ${new Date().toISOString()}`,
+          `exit: ${code ?? 'aborted'}`,
+          '',
+          '[stdout]',
+          stdout.slice(-128 * 1024),
+          '',
+          '[stderr]',
+          stderr.slice(-128 * 1024),
+        ].join('\n')
+        writeFileSync(join(cwd, 'worker.log'), log)
+      } catch { /* the report still goes through even if the workspace is read-only */ }
+    }
     const settle = (finish: () => void): void => {
       if (settled) return
       settled = true
@@ -382,19 +402,23 @@ export class LocalExecutor implements Executor {
     const onAbort = (): void => {
       if (aborting) return
       aborting = true
-      void killTree(child).finally(() => settle(() => {
-        const reason = signal?.reason
-        reject(reason instanceof Error ? reason : new Error(String(reason ?? 'aborted')))
-      }))
+      void killTree(child).finally(() => {
+        writeLog(null)
+        settle(() => {
+          const reason = signal?.reason
+          reject(reason instanceof Error ? reason : new Error(String(reason ?? 'aborted')))
+        })
+      })
     }
     signal?.addEventListener('abort', onAbort, { once: true })
     if (signal?.aborted) onAbort()
-    child.stdout?.on('data', (chunk: { toString(): string }) => { stdout += String(chunk) })
-    child.stderr?.on('data', (chunk: { toString(): string }) => { stderr += String(chunk) })
+    child.stdout?.on('data', (chunk: { toString(): string }) => { stdout = append(stdout, chunk) })
+    child.stderr?.on('data', (chunk: { toString(): string }) => { stderr = append(stderr, chunk) })
     child.on('error', (error: Error) => settle(() => reject(error)))
     child.on('close', (code: number | null) => {
       // An abort waits for `killTree`, so the handler never returns while a descendant still holds the directory.
       if (aborting) return
+      writeLog(code)
       settle(() => resolve({ code: code ?? 0, stdout, stderr }))
     })
     return promise

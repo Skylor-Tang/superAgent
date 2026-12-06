@@ -454,7 +454,8 @@ function TicketDetailView({ ticket, notify, onChanged, go }: {
   const [note, setNote] = useState('')
   const [answerText, setAnswerText] = useState('')
   const [resultText, setResultText] = useState<string>()
-  useEffect(() => { setNote(''); setAnswerText(''); setResultText(undefined) }, [ticket.id])
+  const [logText, setLogText] = useState<string>()
+  useEffect(() => { setNote(''); setAnswerText(''); setResultText(undefined); setLogText(undefined) }, [ticket.id])
   const [confirmClose, setConfirmClose] = useState<string>()
   const report = ticket.assignments.find(assignment => assignment.report)?.report
   const story = storyOf(ticket, t, domain)
@@ -594,7 +595,7 @@ function TicketDetailView({ ticket, notify, onChanged, go }: {
 
       {ticket.execution ? (
         <div>
-          <div className="row" style={{ gap: 6 }}>
+          <div className="row wrap" style={{ gap: 6 }}>
             <Btn size="sm" variant="ghost" onClick={async () => {
               try { setResultText((await api.ticketResult(ticket.id)).text) }
               catch (error) { notify(String(error), true) }
@@ -604,8 +605,13 @@ function TicketDetailView({ ticket, notify, onChanged, go }: {
                 <Icon name="copy" size={12} />{t('ex.copy.result')}
               </Btn>
             ) : null}
+            <Btn size="sm" variant="ghost" onClick={async () => {
+              try { setLogText((await api.ticketLog(ticket.id)).text) }
+              catch (error) { notify(String(error), true) }
+            }}>{t('ex.log.view')}</Btn>
           </div>
-          {resultText ? <pre className="result-text">{resultText}</pre> : null}
+          {resultText ? <><div className="artifact-name">RESULT.md</div><pre className="result-text">{resultText}</pre></> : null}
+          {logText ? <><div className="artifact-name">worker.log</div><pre className="result-text">{logText}</pre></> : null}
         </div>
       ) : null}
 

@@ -258,6 +258,13 @@ const commands: Record<string, () => Promise<void>> = {
     process.stdout.write(payload.text)
   },
 
+  async log() {
+    const id = need(parsed.rest[0], 'a ticket id')
+    const payload = await call('GET', `/api/tickets/${encodeURIComponent(id)}/log`) as { text: string }
+    if (json) { console.log(JSON.stringify(payload, null, 2)); return }
+    process.stdout.write(payload.text)
+  },
+
   async backup() {
     const file = parsed.rest[0] ?? `superagent-backup-${new Date().toISOString().slice(0, 10)}.sqlite`
     const response = await fetch(`${base}/api/backup`, { headers: authHeader })
@@ -302,6 +309,7 @@ const help = `sa — superagent from the terminal. API at ${base} (SUPERAGENT_UR
   sa mode auto|observe
   sa search <query>
   sa result <id>                print the ticket's RESULT.md
+  sa log <id>                   print the last worker.log
   sa backup [file]              write a consistent SQLite snapshot
   sa prune [--days 30]          delete settled receipts older than the window
   sa test-llm [judge|worker]    one round trip to the saved endpoint

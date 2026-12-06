@@ -204,6 +204,10 @@ test('the executor drives the worker agent end to end: the file changes and the 
       .map(assignment => assignment.report?.summary ?? '').filter(Boolean).at(-1) ?? ''
     assert.match(summary, /已把 README 里的 teh 改成 the/, 'the report carries the model’s summary')
     assert.ok(!summary.includes('内建 worker'), 'the built-in demo text was not used')
+    const ticket = runtime.store.tickets.list().find(item => item.assignments.at(-1)?.report?.state === 'ready')!
+    const log = readFileSync(join(ticket.execution!.directory, 'worker.log'), 'utf8')
+    assert.match(log, /\[stdout\]/, 'the operator can read what the worker printed')
+    assert.match(log, /^exit: 0$/m, 'the exit code is recorded beside the output')
   } finally {
     await runtime.stop()
     process.env = keep
