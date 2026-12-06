@@ -768,14 +768,20 @@ function History({ notify, reload }: { notify: (text: string, error?: boolean) =
     <>
     <Card>
       <CardHead title={t('st.group.history')} hint={t('st.history.hint')} />
-      <div className="card-body row spread">
+      <div className="card-body row wrap spread">
         <div>
           <div style={{ fontWeight: 500 }}>{t('st.backup.title')}</div>
           <div className="muted" style={{ fontSize: 11.5, maxWidth: 520 }}>{t('st.backup.hint')}</div>
         </div>
-        <a className="btn sm" href="/api/backup" download>{t('st.backup.download')}</a>
+        <span className="row wrap" style={{ gap: 6 }}>
+          <a className="btn sm" href="/api/backup" download>{t('st.backup.download')}</a>
+          <a className="btn sm" href="/api/backup?full=1" download>{t('st.backup.full')}</a>
+        </span>
       </div>
-      <div className="card-body row spread" style={{ borderTop: '1px solid var(--line)' }}>
+      <div className="card-body" style={{ paddingTop: 0, borderTop: 0 }}>
+        <span className="faint" style={{ fontSize: 11 }}>{t('st.backup.fullHint')}</span>
+      </div>
+      <div className="card-body row wrap spread" style={{ borderTop: '1px solid var(--line)' }}>
         <div>
           <div style={{ fontWeight: 500 }}>{t('st.prune.title')}</div>
           <div className="muted" style={{ fontSize: 11.5, maxWidth: 520 }}>{t('st.prune.hint')}</div>

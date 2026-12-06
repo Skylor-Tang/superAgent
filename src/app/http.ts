@@ -4,9 +4,10 @@
  * It is the same surface the original exposes, with the same discipline: same-origin and loopback only, one status code per
  * kind of failure, a body limit, and commands that answer with the record they changed so the panel never guesses.
  */
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createReadStream, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createStateArchive } from './archive.ts'
 import type { IncomingMessage, IncomingHttpHeaders, ServerResponse } from 'node:http'
 import { UserError } from '../core/errors.ts'
 import type { Runtime } from './runtime.ts'
@@ -309,6 +310,20 @@ export function createApi(runtime: Runtime) {
       guard(request, runtime.allowedHosts)
       if (url.pathname === '/api/healthz') { json(response, 200, { ok: true }); return true }
       if (url.pathname === '/api/backup' && request.method === 'GET') {
+        if (url.searchParams.get('full') === '1') {
+          const archive = await createStateArchive(runtime.stateDir, runtime.store)
+          const stream = createReadStream(archive.file)
+          response.writeHead(200, {
+            ...SECURITY_HEADERS,
+            'content-type': 'application/gzip',
+            'content-disposition': `attachment; filename="superagent-state-${new Date().toISOString().slice(0, 10)}.tar.gz"`,
+            'cache-control': 'no-store',
+          })
+          response.on('close', archive.cleanup)
+          stream.on('error', () => { archive.cleanup(); response.destroy() })
+          stream.pipe(response)
+          return true
+        }
         const directory = mkdtempSync(join(tmpdir(), 'superagent-backup-'))
         const file = join(directory, 'superagent.sqlite')
         try {

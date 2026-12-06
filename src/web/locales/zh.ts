@@ -413,6 +413,8 @@ export const zh = {
   'st.rows.add': '添加一行',
   'st.backup.title': '状态备份',
   'st.backup.hint': '下载 SQLite 状态文件的一致性副本，包含工单、设置与密钥；请妥善保管。工单工作目录不在此文件内，需要单独备份；恢复时先停止进程，再用它替换状态文件。',
+  'st.backup.full': '完整备份（含工作目录）',
+  'st.backup.fullHint': '同时下载 SQLite 快照和每个工单的 RESULT.md / worker.log 等工作目录。',
   'st.backup.download': '下载备份',
   'st.prune.title': '清理旧回执',
   'st.prune.hint': '只删除已发送或已丢弃且早于保留天数的回执；待发送消息、工单、决定与触发不受影响。',

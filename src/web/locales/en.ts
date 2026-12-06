@@ -411,6 +411,8 @@ export const en = {
   'st.rows.add': 'Add a row',
   'st.backup.title': 'State backup',
   'st.backup.hint': 'Download a consistent copy of the SQLite state file, including tickets, settings and secrets; store it safely. Worker work directories are separate. To restore, stop the process and replace the state file.',
+  'st.backup.full': 'Full backup (with work dirs)',
+  'st.backup.fullHint': 'Download the SQLite snapshot together with every ticket work directory, including RESULT.md / worker.log.',
   'st.backup.download': 'Download backup',
   'st.prune.title': 'Prune old receipts',
   'st.prune.hint': 'Delete sent or dropped receipts older than the retention window; pending messages, tickets, decisions and triggers are untouched.',
