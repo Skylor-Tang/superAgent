@@ -248,6 +248,12 @@ export function createApi(runtime: Runtime) {
     if (path === '/api/sources') return views.sources()
     if (path === '/api/threads') { const at = page(query); return views.threads((query.get('filter') ?? 'all') as 'all', at.limit, at.offset) }
     if (path === '/api/decisions') { const at = page(query); return views.decisions((query.get('filter') ?? 'all') as 'all', at.limit, at.offset) }
+    const decision = path.match(/^\/api\/decisions\/([^/]+)$/)
+    if (decision) {
+      const view = views.decision(decodeURIComponent(decision[1]!))
+      if (!view) throw new HttpError(404, 'Unknown decision')
+      return view
+    }
     if (path === '/api/tickets') { const at = page(query); return views.tickets((query.get('filter') ?? 'open') as 'open', at.limit, at.offset) }
     if (path === '/api/settings') return views.settings()
     if (path === '/api/settings/history') return views.history()

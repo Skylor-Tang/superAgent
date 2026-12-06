@@ -329,6 +329,12 @@ export function createViews(runtime: Runtime) {
       return { items: sorted.slice(offset, offset + limit), total: sorted.length }
     },
 
+    /** One Decision by id, so a search result outside the current page still opens its audit. */
+    decision(id: string) {
+      const decision = store.decisions.get(id)
+      return decision ? decisionRow(decision) : undefined
+    },
+
     /** Question 3: one Thread, from Trigger through Decision to the Tickets it reached. */
     thread(key: string) {
       const thread = store.threads.get(key)

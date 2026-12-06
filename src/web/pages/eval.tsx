@@ -21,6 +21,7 @@ export function EvalPage({ go, notify, param, query }: PageProps) {
   )
   const [limit, setLimit] = useState(100)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(param ? [param] : []))
+  const [focused, setFocused] = useState<DecisionRow>()
   const decisions = useQuery(() => api.decisions(filter, limit), [filter, limit], 4_000)
   useEffect(() => { setLimit(100) }, [filter])
 
@@ -31,9 +32,18 @@ export function EvalPage({ go, notify, param, query }: PageProps) {
     setExpanded(current => current.has(param) ? current : new Set(current).add(param))
   }, [param, setFilter])
   useEffect(() => {
+    if (!param) { setFocused(undefined); return }
+    if (!decisions.data) return
+    if (decisions.data.items.some(row => row.id === param)) { setFocused(undefined); return }
+    if (focused?.id === param) return
+    let alive = true
+    api.decision(param).then(row => { if (alive) setFocused(row) }).catch(() => { if (alive) setFocused(undefined) })
+    return () => { alive = false }
+  }, [param, decisions.data, focused?.id])
+  useEffect(() => {
     if (!param || !decisions.data) return
     document.getElementById(`decision-${param}`)?.scrollIntoView({ block: 'center' })
-  }, [param, decisions.data])
+  }, [param, decisions.data, focused])
 
   const chooseFilter = (value: Filter) => {
     setFilter(value)
@@ -59,6 +69,9 @@ export function EvalPage({ go, notify, param, query }: PageProps) {
     }
   }
 
+  const rows = focused && !decisions.data?.items.some(row => row.id === focused.id)
+    ? [focused, ...decisions.data?.items ?? []] : decisions.data?.items ?? []
+
   return (
     <>
       <Card>
@@ -80,7 +93,7 @@ export function EvalPage({ go, notify, param, query }: PageProps) {
           }
         />
         <div className="card-body tight scroll-x">
-          {decisions.error ? <LoadError message={decisions.error} onRetry={decisions.reload} /> : decisions.loading && !decisions.data ? <div className="loading">{t('ev.loading')}</div> : !decisions.data?.items.length ? <Empty title={t('ev.empty')} hint={t('ev.empty.hint')}
+          {decisions.error ? <LoadError message={decisions.error} onRetry={decisions.reload} /> : decisions.loading && !decisions.data ? <div className="loading">{t('ev.loading')}</div> : !rows.length ? <Empty title={t('ev.empty')} hint={t('ev.empty.hint')}
               action={<Btn size="sm" onClick={() => go('source')}>{t('ov.start.sources')}</Btn>} /> : (
             <table className="rows responsive">
               <thead>
@@ -96,7 +109,7 @@ export function EvalPage({ go, notify, param, query }: PageProps) {
                 </tr>
               </thead>
               <tbody>
-                {decisions.data.items.map(decision => (
+                {rows.map(decision => (
                   <Fragment key={decision.id}>
                     <tr id={`decision-${decision.id}`}>
                       <td data-label={t('ev.col.time')} className="faint num nowrap" title={fullTime(decision.at)}>{clockTime(decision.at)}</td>

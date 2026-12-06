@@ -28,6 +28,7 @@ export const api = {
   threads: (filter: string, limit = 100, offset = 0) => request<{ items: ThreadRow[]; total: number }>(`/api/threads?filter=${filter}&limit=${limit}&offset=${offset}`),
   thread: (key: string) => request<ThreadDetail>(`/api/threads/${encodeURIComponent(key)}`),
   decisions: (filter: string, limit = 100, offset = 0) => request<{ items: DecisionRow[]; total: number }>(`/api/decisions?filter=${filter}&limit=${limit}&offset=${offset}`),
+  decision: (id: string) => request<DecisionRow>(`/api/decisions/${encodeURIComponent(id)}`),
   dismiss: (id: string) => request<DecisionRow>(`/api/decisions/${encodeURIComponent(id)}/dismiss`, { method: 'POST' }),
   tickets: (filter: string, limit = 100, offset = 0) => request<{ items: TicketRow[]; total: number }>(`/api/tickets?filter=${filter}&limit=${limit}&offset=${offset}`),
   ticket: (id: string) => request<TicketDetail>(`/api/tickets/${encodeURIComponent(id)}`),

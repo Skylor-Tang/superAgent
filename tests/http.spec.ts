@@ -164,6 +164,13 @@ test('a disabled Source refuses a panel post', async () => {
   })
 })
 
+test('a decision deep link has its own lookup and a 404 for an unknown id', async () => {
+  await withApi(async base => {
+    const response = await fetch(`${base}/api/decisions/does-not-exist`)
+    assert.equal(response.status, 404)
+  })
+})
+
 test('ticket artifact endpoints refuse a missing ticket without leaking a path', async () => {
   await withApi(async base => {
     for (const kind of ['result', 'log']) {
