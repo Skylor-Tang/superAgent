@@ -1,14 +1,13 @@
 /**
  * The entry point: read the machine settings, start the Runtime, and serve the panel and its API on loopback.
  *
- * There is one process and one SQLite file. That is the whole deployment story, which is deliberate: the interesting part
- * of this system is its rules, not its infrastructure.
+ * There is one process and one panel, with one isolated Runtime per watched project. That is the whole deployment story;
+ * the interesting part of this system is its rules, not its infrastructure.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { Runtime } from './runtime.ts'
-import { createApi } from './http.ts'
+import { ProjectHost } from './host.ts'
 import { authorized, basicAuthFromEnv, webhookAllowed } from './auth.ts'
 import { serveStatic } from './static.ts'
 
@@ -18,8 +17,8 @@ const host = process.env.HOST ?? '127.0.0.1'
 const port = Number(process.env.PORT ?? 8787)
 const webRoot = process.env.SUPERAGENT_WEB_ROOT ?? join(here, '..', '..', 'dist', 'web')
 
-const runtime = new Runtime({ stateDir })
-const api = createApi(runtime)
+const projectHost = new ProjectHost({ baseStateDir: stateDir })
+const api = projectHost.handle()
 const auth = basicAuthFromEnv()
 const webhookToken = process.env.SUPERAGENT_WEBHOOK_TOKEN
 
@@ -47,7 +46,7 @@ const server = createServer((request: IncomingMessage, response: ServerResponse)
   })()
 })
 
-await runtime.start()
+await projectHost.start()
 server.on('error', (error: NodeJS.ErrnoException) => {
   const detail = error.code === 'EADDRINUSE'
     ? `port ${port} is already in use`
@@ -56,11 +55,10 @@ server.on('error', (error: NodeJS.ErrnoException) => {
   process.exit(1)
 })
 server.listen(port, host, () => {
-  const judge = runtime.judgeLabel()
+  const projects = projectHost.list().projects
   console.log(`superagent · state ${stateDir}`)
   console.log(`panel   http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${port}`)
-  console.log(`judge   ${judge.name} (${judge.detail})`)
-  console.log(`policy  ${runtime.settings.version()} · revision ${runtime.settings.revision()}`)
+  console.log(`projects ${projects.length}${projects.length > 1 ? ` (${projects.map(project => project.name).join(', ')})` : ''}`)
   console.log(`auth    ${auth ? `basic (${auth.user})` : 'off · loopback only'}`)
 })
 
@@ -80,7 +78,7 @@ const shutdown = async (signal: string) => {
   try {
     server.close()
     server.closeAllConnections()
-    await runtime.stop()
+    await projectHost.stop()
   } catch (error) {
     code = 1
     console.error('superagent: shutdown failed:', error instanceof Error ? error.message : error)

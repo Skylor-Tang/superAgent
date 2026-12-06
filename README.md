@@ -5,7 +5,7 @@
 原仓库 [deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype) 是 DeepSeek Harness 的插件，
 依赖一个闭源宿主。这里把它的**领域规则**完整复现成一个可以真正跑起来、点得动、读得懂的单进程系统：
 两个运行时依赖（官方 `openai` SDK 用于研判与 worker 的模型调用，`tar` 用于完整状态归档）、Node 原生 `node:sqlite` 与原生 HTTP、
-118 个测试、一个六页的控制台。
+122 个测试、一个六页的控制台。
 
 ![总览](docs/shots/overview.png)
 
@@ -29,7 +29,19 @@ DEEPSEEK_API_KEY=...            # 或 SUPERAGENT_LLM_API_KEY + SUPERAGENT_LLM_BA
 npm start
 ```
 
-状态目录默认 `./.superagent`（`SUPERAGENT_STATE_DIR` 可改），里面一个 SQLite 文件与每个工单一个工作目录。监听地址默认 `127.0.0.1`（`HOST` 可改；只有容器里才应该用 `0.0.0.0`）。
+状态目录默认 `./.superagent`（`SUPERAGENT_STATE_DIR` 可改）。默认项目使用根目录下的 SQLite；新增项目在 `projects/<id>/` 下拥有独立的 SQLite、来源、设置与工单。监听地址默认 `127.0.0.1`（`HOST` 可改；只有容器里才应该用 `0.0.0.0`）。
+
+## 多项目看板
+
+顶部项目选择器列出所有被监控的仓库；**设置 → 项目 → 新建项目**填写项目名称和一个**已存在的绝对路径**作为项目根目录。
+每个项目拥有独立的 SQLite、来源、规则、模型设置与工单，创建后可以直接切换过去。
+
+项目根目录就是 Worker 的 `DSH_SUPERAGENT_ROOT`：它决定 Worker 能读写哪个 checkout。工单产物仍然放在该项目的状态目录
+`work/` 下（或执行设置里的「工单产物目录」）。切换项目会重新加载页面，所有页面、搜索、下载和备份都按当前项目取数；
+总览会同时显示所有项目的待人工、运行中、未结束与问题计数。
+
+注册表在状态目录的 `projects.json`；默认项目继续使用原有的根级 `superagent.sqlite`，升级不会丢历史工单。
+`DSH_SUPERAGENT_ROOT` 只作为**首次创建默认项目**时的初始根目录，之后以面板里的项目根目录为准。
 
 ### 用容器运行
 
@@ -70,13 +82,15 @@ SUPERAGENT_SECRET_KEY='a-long-random-secret' npm start
 
 ### 备份与恢复
 
-**设置 → 历史 → 状态备份** 下载的是一致性 SQLite 快照（包含 WAL 中已提交的数据，也包含密钥与工单内容，请妥善保管）。普通备份只含 SQLite；**完整备份（含工作目录）**同时包含状态目录内的 `RESULT.md`、`worker.log` 等；若执行器目录配置在状态目录之外，需要单独备份该目录。完整备份使用随包的跨平台 `tar` 实现，不依赖宿主机命令。
+**设置 → 历史 → 状态备份** 下载的是当前项目的一致性 SQLite 快照（包含 WAL 中已提交的数据，也包含密钥与工单内容，请妥善保管）。普通备份只含 SQLite；**完整备份（含工作目录）**同时包含该项目状态目录内的 `RESULT.md`、`worker.log` 等；完整备份使用随包的跨平台 `tar` 实现，不依赖宿主机命令。若执行器目录配置在状态目录之外，需要单独备份该目录。默认项目的完整备份会带上根级的 `projects.json`，但不会递归其他项目的状态目录；每个项目请分别导出完整备份。
 恢复时先停止进程：SQLite 备份替换状态目录里的 `superagent.sqlite`；完整备份解压后，把其中的 `superagent.sqlite` 与 `work/` 一起放回状态目录。删除同目录的 `superagent.sqlite-wal` / `superagent.sqlite-shm`，再启动。容器里状态在命名卷 `superagent-state`，可以 `docker cp` 取出/放回，或先导出一份。
 
 ### 不开面板也能干活：`sa`
 
 ```bash
-./bin/sa status                          # 规则版本、模式、槽位、健康
+./bin/sa projects                        # 看板监控的项目
+./bin/sa --project <id> status           # 某个项目的规则版本、模式、槽位、健康
+./bin/sa status                          # 默认项目的规则版本、模式、槽位、健康
 ./bin/sa mode auto                       # observe → auto，开始真的开工单
 ./bin/sa say --mention "@agent 请修复标题的错别字"
 ./bin/sa decisions                       # 看判了什么、为什么
@@ -90,7 +104,7 @@ SUPERAGENT_SECRET_KEY='a-long-random-secret' npm start
 ./bin/sa test-llm judge                 # 当前 AI 端点是否可用
 ```
 
-`sa` 只是 HTTP API 的一层薄封装（`SUPERAGENT_URL` 改地址，`--json` 输出原始负载），没有自己的状态，
+`sa` 只是 HTTP API 的一层薄封装（`SUPERAGENT_URL` 改地址，`--project` 或 `SUPERAGENT_PROJECT` 选项目，`--json` 输出原始负载），没有自己的状态，
 面板看到什么它就看到什么。`./bin/sa help` 列出全部命令。
 
 ## 三十秒看懂这条闭环
@@ -143,6 +157,8 @@ src/core/          领域层：不碰 I/O，不知道「房间」「PR」是什�
   stage.ts         工单阶段表（自上而下，第一行匹配即成立）
   reasons.ts       决定理由的代码与模板
 src/app/           适配层：Store / Effects / Outbox / Registry / Sources / Assessor / Executor / Runtime
+  projects.ts      项目注册表（projects.json）与项目摘要
+  host.ts          每个项目一个独立 Runtime，按请求选择
   store.ts         SQLite；JSON 记录 + 少量索引列（active / open）
   effects.ts       持久化副作用队列（提交后执行、指数退避、Later 不记失败）
   outbox.ts        回复回执的唯一写入者；同工单同会话保序
@@ -151,7 +167,7 @@ src/app/           适配层：Store / Effects / Outbox / Registry / Sources / A
   executor.ts      worker：目录、准备命令、报告、review 线程
   sources/         forum（内建对话）+ hook（Webhook）+ github（Issue/PR/评论/CI），都是真正的 Source
 src/web/           React 控制台（六个页面、一套设计变量）
-tests/             118 个测试：领域规则 + 端到端闭环
+tests/             122 个测试：领域规则 + 端到端闭环
 docs/              核心思想解读、复现对照、截图
 DESIGN.md          面板的设计变量与规则
 ```
@@ -185,11 +201,11 @@ export SUPERAGENT_LLM_MODEL=deepseek-chat                     # 可选
 ## 接一个真实的 worker
 
 `bin/worker-agent` 就是 `workerCommand` 的协议实现：执行器给它环境变量（`DSH_SUPERAGENT_TICKET`、
-`DSH_SUPERAGENT_DIR`、`DSH_SUPERAGENT_ROOT`、`INPUT`，以及上一条面板设置的 `SUPERAGENT_LLM_*`），
+`DSH_SUPERAGENT_DIR`、`DSH_SUPERAGENT_ROOT`、`INPUT`，以及上一条面板设置的 `SUPERAGENT_LLM_*`），其中 `DSH_SUPERAGENT_ROOT` 对应当前面板的项目根目录；
 它的 stdout 成为报告摘要，非零退出记 `failed`。
 
 ```bash
-export DSH_SUPERAGENT_ROOT=/path/to/your/repo                 # worker 可以改动的仓库，默认当前目录
+export DSH_SUPERAGENT_ROOT=/path/to/your/repo                 # 默认项目的初始根目录；之后可在 设置 → 项目 修改
 npm start
 # 设置 → 执行：Worker 命令 = /绝对路径/bin/worker-agent
 # 设置 → AI 接口 → Worker：模型与密钥
@@ -243,7 +259,7 @@ GitHub 实例默认关闭，因为写回需要凭据。开启它的四步，全�
 1. **来源 → GitHub**：仓库填 `owner/name`，句柄填消息里要 @ 的那个名字（如 `superagent`）。
 2. 打开需要的入口：新 Issue / 新 PR / 评论 / 默认分支 CI。没打开的入口连 Trigger 都不会产生。
 3. 填一个 token（只需 `issues:write`）；留空则回复进入等待，而不是失败。
-4. 在 GitHub 仓库设置里把 webhook 指向 `POST /api/sources/github/events`，选这四种事件。
+4. 在 GitHub 仓库设置里把 webhook 指向 `POST /api/sources/github/events`，选这四种事件。非默认项目加上 `?project=<项目 id>`；每个项目有自己的 Source 配置与 webhook。
 5. 可在 GitHub 实例里填 **Webhook 密钥**；填了以后每个事件都必须带合法的 `X-Hub-Signature-256`，否则请求被拒。
 
 入站事件按 GitHub 的 delivery id 去重，所以重投一次 webhook 不会多一张工单；出站把结果作为评论发回它
@@ -258,13 +274,14 @@ GitHub 实例默认关闭，因为写回需要凭据。开启它的四步，全�
 ## 验证
 
 ```bash
-npm test        # 118 个测试
+npm test        # 122 个测试
 npx tsc --noEmit
 npm run web:build
 ```
 
 - `tests/core.spec.ts`：门禁与准入表、批处理、订阅归属、退回、停止、恢复、Mandate 复核、策略变更、超时、阶段表、幂等
 - `tests/pipeline.spec.ts`：真 SQLite 上跑完整闭环（房间发帖 → 决定 → 工单 → worker → 回复、暂停、恢复）
+- `tests/projects.spec.ts`：项目注册、隔离、根目录校验与多项目 API
 
 ## 这是复现，不是原项目
 

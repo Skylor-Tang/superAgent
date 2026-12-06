@@ -301,6 +301,50 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--focus); outline
 .card-foot { padding: 10px 14px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--fg-muted); }
 .card-foot .row > span:first-child { white-space: nowrap; }
 
+/* 项目切换与多项目组合 */
+.project-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  max-width: 220px;
+}
+.project-switch-label { font-size: 10.5px; color: var(--fg-faint); white-space: nowrap; }
+.project-switch select {
+  min-width: 0;
+  width: 140px;
+  height: 28px;
+  padding: 0 24px 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 12px;
+}
+.project-switch select:focus { outline: 2px solid color-mix(in srgb, var(--focus) 35%, transparent); outline-offset: 1px; }
+
+.portfolio-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.portfolio-card {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  text-align: left;
+  color: var(--fg);
+}
+.portfolio-card:hover { border-color: var(--line-2); }
+.portfolio-card.current { border-color: color-mix(in srgb, var(--teal) 45%, var(--line)); background: var(--teal-soft); }
+.portfolio-card:disabled { cursor: default; }
+.portfolio-card .title { font-size: 12.5px; font-weight: 600; }
+.portfolio-card .sub { font-size: 10.5px; color: var(--fg-faint); }
+.portfolio-card .sub.err { color: var(--red); white-space: normal; }
+.portfolio-stats { display: flex; flex-wrap: wrap; gap: 10px; font-size: 10.5px; color: var(--fg-muted); }
+.portfolio-stats b { font-weight: 600; margin-right: 3px; color: var(--fg); }
+.portfolio-stats .problem b { color: var(--red); }
+
 /* 指标卡 */
 .metric {
   background: var(--surface);
@@ -783,8 +827,13 @@ input, textarea, select { min-width: 0; }
   .search { width: 110px; }
   .search input { text-overflow: ellipsis; }
   .search-pop { position: fixed; left: 12px; right: 12px; top: 64px; width: auto; max-height: 52vh; }
-  .topbar .status-mode, .topbar .status-health { display: none; }
+  .topbar .status-mode, .topbar .status-health, .topbar .status-running, .topbar .copy-link { display: none; }
   .topbar .pill { font-size: 10.5px; padding: 0 6px; }
+  .project-switch-label { display: none; }
+  .project-switch { max-width: 112px; }
+  .project-switch select { width: 112px; }
+  .portfolio-grid { grid-template-columns: minmax(0, 1fr); }
+  .project-list-title .hint { display: none; }
   .content { padding: 14px 14px 32px; }
   .card-head h2 { max-width: 100%; }
   .card-head .hint { display: none; }
@@ -829,8 +878,11 @@ input, textarea, select { min-width: 0; }
 .skip-link:focus { top: 10px; }
 
 @media (max-width: 360px) {
+  .topbar { gap: 6px; }
   .topbar h1 { font-size: 13px; }
-  .search { width: 96px; }
+  .search { width: 76px; }
+  .project-switch { max-width: 76px; }
+  .project-switch select { width: 76px; }
   .topbar .status-running { width: 28px; padding: 0; gap: 0; font-size: 0; justify-content: center; }
 }
 

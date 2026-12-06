@@ -1,5 +1,5 @@
 /** The contract between the shell and a page. Kept in its own module so a page never imports the shell back. */
-import type { State } from './types.ts'
+import type { ProjectsView, State } from './types.ts'
 
 export type PageId = 'overview' | 'source' | 'trigger' | 'eval' | 'execution' | 'settings'
 
@@ -15,4 +15,10 @@ export interface PageProps {
   param?: string
   /** The hash's query, for a page that can open a specific room, topic or filter. */
   query?: URLSearchParams
+  /** Every watched project, with the live counts the overview renders. */
+  projects?: ProjectsView
+  /** The project whose API calls the current document is making. */
+  activeProject?: string
+  /** Switch the document to another project; the shell reloads so every query starts from the new state. */
+  switchProject?: (id: string) => void
 }

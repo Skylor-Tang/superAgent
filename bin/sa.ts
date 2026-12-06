@@ -44,13 +44,21 @@ const parse = (args: string[]): Parsed => {
 
 const json = argv.includes('--json')
 const parsed = parse(argv.filter(arg => arg !== '--json'))
+const project = parsed.flag('project') ?? process.env.SUPERAGENT_PROJECT
+const scoped = (path: string): string => {
+  if (!project || path.startsWith('/api/projects') || path === '/api/healthz') return path
+  const [basePath, query = ''] = path.split('?')
+  const search = new URLSearchParams(query)
+  search.set('project', project)
+  return `${basePath}?${search.toString()}`
+}
 const auth = basicAuthFromEnv()
 const authHeader: Record<string, string> = auth ? { authorization: basicAuthHeader(auth) } : {}
 
 interface Failure { error?: string; message?: string }
 
 const call = async (method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> => {
-  const response = await fetch(`${base}${path}`, {
+  const response = await fetch(`${base}${scoped(path)}`, {
     method,
     headers: { ...authHeader, ...body === undefined ? {} : { 'content-type': 'application/json' } },
     ...body === undefined ? {} : { body: JSON.stringify(body) },
@@ -112,6 +120,17 @@ const renderTicket = (row: Row): string => {
 }
 
 const commands: Record<string, () => Promise<void>> = {
+  async projects() {
+    const payload = await call('GET', '/api/projects') as {
+      defaultId: string
+      projects: { id: string; name: string; root: string; needsPerson: number; problems: number; open: number }[]
+    }
+    out(payload, (value: typeof payload) => [
+      `default ${value.defaultId}`,
+      ...value.projects.map(project => `${fit(project.id, 16)} ${fit(project.name, 24)} needs ${project.needsPerson} open ${project.open} problems ${project.problems}  ${project.root}`),
+    ].join('\n'))
+  },
+
   async status() {
     const state = await call('GET', '/api/state') as State
     out(state, (value: State) => [
@@ -267,7 +286,7 @@ const commands: Record<string, () => Promise<void>> = {
 
   async backup() {
     const file = parsed.rest[0] ?? `superagent-backup-${new Date().toISOString().slice(0, 10)}.sqlite`
-    const response = await fetch(`${base}/api/backup`, { headers: authHeader })
+    const response = await fetch(`${base}${scoped('/api/backup')}`, { headers: authHeader })
     if (!response.ok) throw new Error(`${response.status} ${(await response.text()).slice(0, 300)}`)
     const bytes = Buffer.from(await response.arrayBuffer())
     writeFileSync(file, bytes)
@@ -294,6 +313,7 @@ const commands: Record<string, () => Promise<void>> = {
 
 const help = `sa — superagent from the terminal. API at ${base} (SUPERAGENT_URL to change it).
 
+  sa projects                   projects watched by this desk
   sa status                     policy, mode, workers, problems
   sa health                     every health claim, ok or failing
   sa tickets [--filter open|person|ended]
@@ -314,6 +334,7 @@ const help = `sa — superagent from the terminal. API at ${base} (SUPERAGENT_UR
   sa prune [--days 30]          delete settled receipts older than the window
   sa test-llm [judge|worker]    one round trip to the saved endpoint
 
+  --project <id>                read or change one project (default: SUPERAGENT_PROJECT or the first)
   --json                        print the API's payload instead of the panel's lines
   SUPERAGENT_AUTH_USER/PASSWORD are sent as Basic auth when set`
 

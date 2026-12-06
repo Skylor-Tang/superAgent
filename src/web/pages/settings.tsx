@@ -4,7 +4,7 @@
  * 每个分组独立保存并各自留版本，所以两个人同时改不同分组不会互相覆盖；保存条只在有改动时出现，并说明会影响到什么。
  */
 import { useEffect, useMemo, useState } from 'react'
-import { api, useQuery } from '../api.ts'
+import { activeProject, api, setProject, useQuery } from '../api.ts'
 import type { PageProps } from '../page.ts'
 import { useLocale } from '../locale.tsx'
 import { useDirtyDraft } from '../dirty.ts'
@@ -12,10 +12,11 @@ import { Btn, Card, CardHead, Chip, Confirm, Empty, Icon, LoadError, Segmented, 
 import type { FieldSpec, LlmEndpointView, SecretView, SettingsView } from '../types.ts'
 import type { MessageKey } from '../locales/zh.ts'
 
-type Group = 'policy' | 'eval' | 'executor' | 'sources' | 'llm' | 'history' | 'health'
+type Group = 'project' | 'policy' | 'eval' | 'executor' | 'sources' | 'llm' | 'history' | 'health'
 
 /** The sections, in the order a person sets the system up: what may be done, how it is judged, and by which model. */
 const GROUPS: { value: Group; label: MessageKey; hint: MessageKey }[] = [
+  { value: 'project', label: 'st.group.project', hint: 'st.group.project.hint' },
   { value: 'policy', label: 'st.group.policy', hint: 'st.group.policy.hint' },
   { value: 'eval', label: 'st.group.eval', hint: 'st.group.eval.hint' },
   { value: 'executor', label: 'st.group.executor', hint: 'st.group.executor.hint' },
@@ -25,7 +26,7 @@ const GROUPS: { value: Group; label: MessageKey; hint: MessageKey }[] = [
   { value: 'health', label: 'st.group.health', hint: 'st.group.health.hint' },
 ]
 
-export function SettingsPage({ notify, state, param, go }: PageProps) {
+export function SettingsPage({ notify, state, param, go, switchProject }: PageProps) {
   const { t } = useLocale()
   const sourceFocus = param?.startsWith('sources:') ? param.slice('sources:'.length) : undefined
   const groupOf = (value: string | undefined): Group | undefined => value === 'sources' || sourceFocus ? 'sources'
@@ -78,6 +79,7 @@ export function SettingsPage({ notify, state, param, go }: PageProps) {
           {data ? (
             <>
               {/* Keep every group mounted: switching sections must not throw away an unsaved draft. */}
+              <div hidden={group !== 'project'}><ProjectForm notify={notify} reload={view.reload} switchProject={switchProject} /></div>
               <div hidden={group !== 'policy'}><PolicyForm data={data} notify={notify} reload={view.reload} /></div>
               <div hidden={group !== 'eval'}><EvalForm data={data} notify={notify} reload={view.reload} /></div>
               <div hidden={group !== 'executor'}><ExecutorForm data={data} notify={notify} reload={view.reload} /></div>
@@ -90,6 +92,140 @@ export function SettingsPage({ notify, state, param, go }: PageProps) {
         </div>
       </div>
     </>
+  )
+}
+
+/* ---------------------------------------------------------------- 项目 */
+
+/**
+ * The project registry is independent of a Runtime's settings: it names the checkout a worker may act in and the state
+ * directory that belongs to it. Changing the root here is effective on the next worker turn, not after a restart.
+ */
+function ProjectForm({ notify, reload, switchProject }: { notify: (text: string, error?: boolean) => void; reload: () => void; switchProject?: (id: string) => void }) {
+  const { t } = useLocale()
+  const projects = useQuery(() => api.projects(), [], 5_000)
+  const data = projects.data
+  const currentId = data && data.projects.some(project => project.id === activeProject()) ? activeProject() : data?.defaultId
+  const current = data?.projects.find(project => project.id === currentId)
+  const [name, setName] = useState('')
+  const [root, setRoot] = useState('')
+  const [newName, setNewName] = useState('')
+  const [newRoot, setNewRoot] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [creating, setCreating] = useState(false)
+
+  useEffect(() => {
+    if (!current) return
+    setName(current.name)
+    setRoot(current.root)
+  }, [current?.id, current?.name, current?.root])
+
+  const save = async () => {
+    if (!current || busy) return
+    setBusy(true)
+    try {
+      await api.updateProject(current.id, { name, root })
+      notify(t('st.project.saved'))
+      projects.reload()
+      reload()
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('st.project.failed'), true)
+    } finally { setBusy(false) }
+  }
+
+  const create = async () => {
+    if (creating) return
+    setCreating(true)
+    try {
+      const project = await api.createProject(newName, newRoot)
+      setProject(project.id)
+      notify(t('st.project.created'))
+      window.location.reload()
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('st.project.failed'), true)
+      setCreating(false)
+    }
+  }
+
+  const dirty = !!current && (name !== current.name || root !== current.root)
+  useDirtyDraft(dirty)
+
+  return (
+    <div className="stack">
+      <Card>
+        <CardHead title={t('st.group.project')} hint={t('st.group.project.hint')} />
+        <div className="card-body stack">
+          {!data ? (projects.error ? <LoadError message={projects.error} onRetry={projects.reload} /> : <div className="loading">{t('st.loading')}</div>) : null}
+          {data ? (
+            <>
+              <div className="row spread wrap">
+                <div>
+                  <div style={{ fontWeight: 500 }}>{current?.name ?? t('st.project.empty')}</div>
+                  <div className="faint mono" style={{ fontSize: 11 }}>{current?.id}</div>
+                </div>
+                <span className="faint mono truncate" style={{ maxWidth: 360, fontSize: 11 }} title={current?.root}>{current?.root}</span>
+              </div>
+              <div className="grid cols-2">
+                <div className="field">
+                  <label>{t('st.project.name')}</label>
+                  <input value={name} placeholder={t('st.project.name.placeholder')} onChange={event => setName(event.target.value)} />
+                </div>
+                <div className="field">
+                  <label>{t('st.project.root')}</label>
+                  <input value={root} placeholder={t('st.project.root.placeholder')} onChange={event => setRoot(event.target.value)} />
+                  <div className="hint">{t('st.project.root.hint')}</div>
+                </div>
+              </div>
+              {current?.error ? <div className="tl-note err">{t('st.project.error')}：{current.error}</div> : null}
+              <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+                <Btn size="sm" variant="ghost" disabled={!dirty || busy}
+                  onClick={() => { setName(current?.name ?? ''); setRoot(current?.root ?? '') }}>{t('st.discard')}</Btn>
+                <Btn size="sm" variant="primary" disabled={!dirty || busy} onClick={() => void save()}>{busy ? t('st.saving') : t('st.project.save')}</Btn>
+              </div>
+              <div className="sep" />
+              <div className="section-title project-list-title"><h3>{t('st.project.existing')}</h3><span className="hint">{t('ov.portfolio.hint')}</span></div>
+              <div className="list">
+                {data.projects.map(project => (
+                  <button key={project.id} type="button" className={`list-row ${project.id === currentId ? 'selected' : ''}`}
+                    onClick={() => { if (project.id !== currentId) switchProject ? switchProject(project.id) : (setProject(project.id), window.location.reload()) }}>
+                    <span className="grow">
+                      <span className="title">{project.name}{project.id === currentId ? ` · ${t('ov.portfolio.current')}` : ''}</span>
+                      <span className="sub mono truncate">{project.root}</span>
+                    </span>
+                    <span className="row" style={{ gap: 6 }}>
+                      {project.needsPerson ? <Chip tone="orange">{project.needsPerson}</Chip> : null}
+                      {project.problems ? <Chip tone="red">{project.problems}</Chip> : null}
+                      {project.error ? <Chip tone="red">{t('st.project.error')}</Chip> : null}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : null}
+        </div>
+      </Card>
+
+      <Card>
+        <CardHead title={t('st.project.create')} hint={t('st.project.create.hint')} />
+        <div className="card-body stack">
+          <div className="grid cols-2">
+            <div className="field">
+              <label>{t('st.project.name')}</label>
+              <input value={newName} placeholder={t('st.project.name.placeholder')} onChange={event => setNewName(event.target.value)} />
+            </div>
+            <div className="field">
+              <label>{t('st.project.root')}</label>
+              <input value={newRoot} placeholder={t('st.project.root.placeholder')} onChange={event => setNewRoot(event.target.value)} />
+            </div>
+          </div>
+          <div className="row" style={{ justifyContent: 'flex-end' }}>
+            <Btn size="sm" variant="primary" disabled={!newName.trim() || !newRoot.trim() || creating} onClick={() => void create()}>
+              {creating ? t('st.saving') : t('st.project.create.action')}
+            </Btn>
+          </div>
+        </div>
+      </Card>
+    </div>
   )
 }
 
@@ -774,8 +910,8 @@ function History({ notify, reload }: { notify: (text: string, error?: boolean) =
           <div className="muted" style={{ fontSize: 11.5, maxWidth: 520 }}>{t('st.backup.hint')}</div>
         </div>
         <span className="row wrap" style={{ gap: 6 }}>
-          <a className="btn sm" href="/api/backup" download>{t('st.backup.download')}</a>
-          <a className="btn sm" href="/api/backup?full=1" download>{t('st.backup.full')}</a>
+          <a className="btn sm" href={api.projectUrl('/api/backup')} download>{t('st.backup.download')}</a>
+          <a className="btn sm" href={api.projectUrl('/api/backup?full=1')} download>{t('st.backup.full')}</a>
         </span>
       </div>
       <div className="card-body" style={{ paddingTop: 0, borderTop: 0 }}>

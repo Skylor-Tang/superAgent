@@ -13,6 +13,7 @@ import { UserError } from '../core/errors.ts'
 import type { Runtime } from './runtime.ts'
 import { createViews, type Views } from './views.ts'
 import type { SettingsBlock } from './policy.ts'
+import type { ProjectAdmin, ProjectsView, ProjectSummary } from './projects.ts'
 import { RevisionConflict } from './settings.ts'
 import { LIMITS } from './limits.ts'
 import type { Decision, Ticket } from '../core/model.ts'
@@ -30,10 +31,11 @@ type ApiResult = ReturnType<Views[keyof Views]>
   | { ok: boolean; model: string; from: 'panel' | 'env'; latencyMs?: number; error?: string }
   | { closed: boolean; outcome: 'merged' | 'closed' }
   | Decision | Ticket | Reply | { text: string } | void
+  | ProjectsView | ProjectSummary
 
 const MAX_BODY = 256 * 1024
 /** The panel is self-contained; these headers keep a local control surface from becoming an injection or framing target. */
-const SECURITY_HEADERS = {
+export const SECURITY_HEADERS = {
   'x-content-type-options': 'nosniff',
   'x-frame-options': 'DENY',
   'referrer-policy': 'no-referrer',
@@ -49,7 +51,7 @@ class HttpError extends Error {
   }
 }
 
-const json = (response: ServerResponse, status: number, body: ApiResult | { error: string; code?: string }): void => {
+export const json = (response: ServerResponse, status: number, body: ApiResult | { error: string; code?: string }): void => {
   const text = JSON.stringify(body)
   response.writeHead(status, { ...SECURITY_HEADERS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
   response.end(text)
@@ -124,8 +126,11 @@ const str = (value: unknown, field: string, max = 4000): string => {
 const optionalStr = (value: unknown, max = 4000): string | undefined =>
   typeof value === 'string' && value.length <= max ? value : undefined
 
+/** One API handler; a project host composes several and picks one per request. */
+export type ApiHandler = (request: IncomingMessage, response: ServerResponse) => Promise<boolean>
+
 /** Route the panel's calls. Commands go through the Engine's role interfaces, never through the repositories. */
-export function createApi(runtime: Runtime) {
+export function createApi(runtime: Runtime, projects?: ProjectAdmin): ApiHandler {
   const views: Views = createViews(runtime)
   const engine = runtime.engine
 
@@ -134,6 +139,31 @@ export function createApi(runtime: Runtime) {
     const headers: Record<string, string | undefined> = {}
     for (const [key, value] of Object.entries(raw)) headers[key.toLowerCase()] = Array.isArray(value) ? value[0] : value
     const routes: [RegExp, (match: RegExpMatchArray) => ApiResult | Promise<ApiResult>][] = [
+      [/^\/api\/projects$/, async () => {
+        if (!projects) throw new HttpError(404, 'Project management is not available')
+        try {
+          return await projects.create({
+            name: str(body.name, 'name', 80),
+            root: str(body.root, 'root', 2000),
+          })
+        } catch (error) {
+          if (error instanceof HttpError || error instanceof UserError) throw error
+          throw new HttpError(400, error instanceof Error ? error.message : String(error))
+        }
+      }],
+      [/^\/api\/projects\/([^/]+)$/, async match => {
+        if (!projects) throw new HttpError(404, 'Project management is not available')
+        const id = decodeURIComponent(match[1]!)
+        try {
+          return await projects.update(id, {
+            ...body.name === undefined ? {} : { name: str(body.name, 'name', 80) },
+            ...body.root === undefined ? {} : { root: str(body.root, 'root', 2000) },
+          })
+        } catch (error) {
+          if (error instanceof HttpError || error instanceof UserError) throw error
+          throw new HttpError(400, error instanceof Error ? error.message : String(error))
+        }
+      }],
       [/^\/api\/pause$/, () => {
         const paused = !!body.paused
         runtime.settings.pause(paused)
@@ -254,6 +284,10 @@ export function createApi(runtime: Runtime) {
   }
 
   const get = (path: string, query: URLSearchParams): ApiResult => {
+    if (path === '/api/projects') {
+      if (!projects) throw new HttpError(404, 'Project management is not available')
+      return projects.list()
+    }
     if (path === '/api/state') return views.state()
     if (path === '/api/health') return views.health()
     if (path === '/api/overview') return views.overview()

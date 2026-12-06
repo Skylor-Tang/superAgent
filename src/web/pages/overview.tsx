@@ -22,7 +22,7 @@ const eventDetail = (data: unknown): string => {
   return [pick ? String(pick).slice(0, 10) : '', kind ? String(kind) : ''].filter(Boolean).join(' · ')
 }
 
-export function OverviewPage({ go, reload, state }: PageProps) {
+export function OverviewPage({ go, reload, state, projects, activeProject, switchProject }: PageProps) {
   const { t } = useLocale()
   const domain = useDomain()
   const overview = useQuery(() => api.overview(), [], 3_000)
@@ -33,6 +33,36 @@ export function OverviewPage({ go, reload, state }: PageProps) {
 
   return (
     <>
+      {projects && projects.projects.length > 1 ? (
+        <Card className="portfolio">
+          <CardHead title={t('ov.portfolio')} hint={t('ov.portfolio.hint')} />
+          <div className="card-body">
+            <div className="portfolio-grid">
+              {projects.projects.map(project => (
+                <button key={project.id} type="button"
+                  className={`portfolio-card ${project.id === activeProject ? 'current' : ''}`}
+                  onClick={() => switchProject?.(project.id)}
+                  disabled={project.id === activeProject}>
+                  <span className="row spread">
+                    <span className="title truncate">{project.name}</span>
+                    {project.id === activeProject ? <span className="chip teal">{t('ov.portfolio.current')}</span> : null}
+                  </span>
+                  <span className="sub mono truncate" title={project.root}>{project.root}</span>
+                  <span className="portfolio-stats">
+                    <span><b className="num">{project.needsPerson}</b>{t('ov.portfolio.needs')}</span>
+                    <span><b className="num">{project.running}</b>{t('ov.portfolio.running')}</span>
+                    <span><b className="num">{project.open}</b>{t('ov.portfolio.open')}</span>
+                    <span className={project.problems || project.error ? 'problem' : ''}>
+                      <b className="num">{project.error ? '!' : project.problems}</b>{t('ov.portfolio.problems')}
+                    </span>
+                  </span>
+                  {project.error ? <span className="sub err">{project.error}</span> : null}
+                </button>
+              ))}
+            </div>
+          </div>
+        </Card>
+      ) : null}
       <div className="grid cols-4">
         <Metric
           k={t('ov.needsPerson')} tone={need ? 'attention' : undefined} active={need > 0}

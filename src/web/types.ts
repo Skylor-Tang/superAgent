@@ -5,6 +5,26 @@ export type { LlmEndpointView }
 
 export type Localized = { zh: string; en: string } | string
 
+export interface ProjectSummary {
+  id: string
+  name: string
+  root: string
+  createdAt: string
+  healthy: boolean
+  problems: number
+  needsPerson: number
+  running: number
+  open: number
+  mode: string
+  paused: boolean
+  error?: string
+}
+
+export interface ProjectsView {
+  projects: ProjectSummary[]
+  defaultId: string
+}
+
 export interface Stage {
   stage: 'person' | 'working' | 'idle' | 'ended'
   action?: 'delivery' | 'answer' | 'review' | 'blocked' | 'failed' | 'queued'

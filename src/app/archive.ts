@@ -6,7 +6,7 @@
  * cross-platform `tar` package write a single gzip file, so a Windows host does not need a system tar binary.
  */
 import { create } from 'tar'
-import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
 import type { Store } from './store.ts'
@@ -23,8 +23,12 @@ export async function createStateArchive(stateDir: string, store: Store): Promis
   try {
     // Copy one entry at a time. `cpSync(stateDir, staging)` refuses to run when the temporary directory is inside the
     // state directory (for example `SUPERAGENT_STATE_DIR=/tmp`), even if its filter would skip that entry.
+    // The default project's state directory also hosts the registry and other projects. Their live SQLite files are
+    // deliberately not copied here: a project archive is per project, and a live DB must be snapshotted through `Store`.
+    const nestedProjects = existsSync(join(stateDir, 'projects'))
     for (const name of readdirSync(stateDir)) {
       if (name === basename(staging)) continue
+      if (nestedProjects && name === 'projects') continue
       cpSync(join(stateDir, name), join(staging, name), {
         recursive: true,
         filter: source => {

@@ -64,11 +64,14 @@ export class LocalExecutor implements Executor {
   private readonly settings: () => Settings
   private readonly health: HealthBoard
   private readonly now: () => string
+  private readonly projectRoot?: () => string
   private readonly onResult?: (ticket: Ticket, summary: string) => Promise<void> | void
 
   constructor(options: {
     store: Store; effects: Effects; engine: () => EngineForExecutor; settings: () => Settings
     health: HealthBoard; now?: () => string
+    /** The checkout this Runtime's workers act in; read per turn so a project setting can change without a restart. */
+    projectRoot?: () => string
     /** Awaited before a `ready` report, so the result can get its own Thread and the Ticket can follow it. */
     onResult?: (ticket: Ticket, summary: string) => Promise<void> | void
   }) {
@@ -77,6 +80,7 @@ export class LocalExecutor implements Executor {
     this.engine = options.engine
     this.settings = options.settings
     this.health = options.health
+    this.projectRoot = options.projectRoot
     this.now = options.now ?? (() => new Date().toISOString())
     this.onResult = options.onResult
     this.effects.register('launch', {
@@ -172,7 +176,9 @@ export class LocalExecutor implements Executor {
           const timer = setTimeout(() => controller.abort(new Error(`prepare timed out after ${PREPARE_TIMEOUT_MS}ms`)), PREPARE_TIMEOUT_MS)
           let result: { code: number; stdout: string; stderr: string }
           try {
-            result = await this.run(settings.executor.prepare, directory, undefined, controller.signal)
+            result = await this.run(settings.executor.prepare, directory, {
+              DSH_SUPERAGENT_ROOT: this.projectRoot?.() ?? process.env.DSH_SUPERAGENT_ROOT ?? process.cwd(),
+            }, controller.signal)
           } catch (error) {
             if (controller.signal.aborted) {
               // A host stop leaves the pending Assignment and its launch effect for the next start; a prepare timeout is
@@ -263,7 +269,7 @@ export class LocalExecutor implements Executor {
             DSH_SUPERAGENT_DIR: ticket.execution!.directory,
             // The checkout a worker may act in, so a `workerCommand` does not have to guess it from a Ticket's directory.
             // An existing setting wins, which is how a deployment points workers at one repository.
-            DSH_SUPERAGENT_ROOT: process.env.DSH_SUPERAGENT_ROOT ?? process.cwd(),
+            DSH_SUPERAGENT_ROOT: this.projectRoot?.() ?? process.env.DSH_SUPERAGENT_ROOT ?? process.cwd(),
             INPUT: lastText,
             // The worker endpoint from the panel reaches the agent process here; an empty field leaves the inherited value.
             ...workerEnv(settings.llm.worker),

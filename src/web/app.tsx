@@ -5,8 +5,8 @@
  * decided, what is it doing, how is it configured.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { api, useQuery, useToast } from './api.ts'
-import type { State } from './types.ts'
+import { activeProject, api, setProject, useQuery, useToast } from './api.ts'
+import type { ProjectsView, State } from './types.ts'
 import { Btn, Confirm, Icon, Modal, ago, copyText } from './ui.tsx'
 import { useLocale, LANGUAGE_NAME } from './locale.tsx'
 import type { MessageKey } from './locales/zh.ts'
@@ -79,8 +79,31 @@ export function App() {
   const { toast, show } = useToast()
   const state = useQuery<State>(() => api.state(), [], 2_000)
   const counts = useQuery(() => api.overview(), [], 4_000)
+  const projects = useQuery<ProjectsView>(() => api.projects(), [], 5_000)
   const search = useQuery(() => query.trim().length >= 2 ? api.search(query.trim()) : Promise.resolve(undefined), [query], 0)
   const searchBox = useRef<HTMLDivElement>(null)
+  const projectId = projects.data
+    ? (projects.data.projects.some(item => item.id === activeProject()) ? activeProject() : projects.data.defaultId)
+    : ''
+
+  useEffect(() => {
+    if (!projects.data) return
+    const stored = activeProject()
+    if (!stored) { setProject(projects.data.defaultId); return }
+    if (projects.data.projects.some(item => item.id === stored)) return
+    // A project removed or renamed in another tab must not leave this tab asking for a 404 forever.
+    setProject(projects.data.defaultId)
+    window.location.reload()
+  }, [projects.data])
+
+  const [pendingProject, setPendingProject] = useState<string>()
+  const switchProject = (id: string): void => {
+    if (!id || id === projectId) return
+    if (hasDirtyDraft()) { setPendingProject(id); return }
+    setProject(id)
+    // The shell's queries, page state and drafts are all project-scoped; a reload is the honest way to start from zero.
+    window.location.reload()
+  }
 
   useEffect(() => {
     const onShortcut = (event: KeyboardEvent) => {
@@ -221,6 +244,7 @@ export function App() {
 
   const shared: PageProps = {
     state: state.data, reload: counts.reload, notify: show, go, query: route.query,
+    ...projects.data ? { projects: projects.data, activeProject: projectId, switchProject } : {},
     ...route.param ? { param: route.param } : {},
   }
 
@@ -272,6 +296,19 @@ export function App() {
           <h1>{t(page.label)}</h1>
           <span className="lede">{t(page.lede)}</span>
           <span className="topbar-spacer" />
+
+          {projects.data && projects.data.projects.length > 1 ? (
+            <label className="project-switch" title={t('project.switch')}>
+              <span className="project-switch-label">{t('project.switch')}</span>
+              <select value={projectId} onChange={event => switchProject(event.target.value)} aria-label={t('project.switch')}>
+                {projects.data.projects.map(project => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}{project.needsPerson ? ` · ${project.needsPerson}` : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
 
           <div className="search" ref={searchBox}>
             <Icon name="search" size={14} className="glyph" />
@@ -460,6 +497,15 @@ export function App() {
         confirmLabel={t('unsaved.confirm')}
         onCancel={() => setPendingRoute(undefined)}
         onConfirm={() => { const next = pendingRoute; setPendingRoute(undefined); if (next) navigate(next.page, next.param, next.query) }}
+      />
+      <Confirm
+        open={!!pendingProject}
+        danger
+        title={t('unsaved.title')}
+        body={t('unsaved.body')}
+        confirmLabel={t('unsaved.confirm')}
+        onCancel={() => setPendingProject(undefined)}
+        onConfirm={() => { const next = pendingProject; setPendingProject(undefined); if (next) { setProject(next); window.location.reload() } }}
       />
       <Modal open={help} title={t('help.title')} onClose={() => setHelp(false)}>
         <dl className="shortcuts">

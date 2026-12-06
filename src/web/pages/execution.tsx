@@ -610,8 +610,8 @@ function TicketDetailView({ ticket, notify, onChanged, go }: {
               catch (error) { notify(String(error), true) }
             }}>{t('ex.log.view')}</Btn>
           </div>
-          {resultText ? <><div className="row spread" style={{ marginTop: 8 }}><div className="artifact-name" style={{ marginTop: 0 }}>RESULT.md</div><a className="btn ghost sm" href={`/api/tickets/${encodeURIComponent(ticket.id)}/result?download=1`} download>{t('ex.result.download')}</a></div><pre className="result-text">{resultText}</pre></> : null}
-          {logText ? <><div className="row spread" style={{ marginTop: 8 }}><div className="artifact-name" style={{ marginTop: 0 }}>worker.log</div><a className="btn ghost sm" href={`/api/tickets/${encodeURIComponent(ticket.id)}/log?download=1`} download>{t('ex.log.download')}</a></div><pre className="result-text">{logText}</pre></> : null}
+          {resultText ? <><div className="row spread" style={{ marginTop: 8 }}><div className="artifact-name" style={{ marginTop: 0 }}>RESULT.md</div><a className="btn ghost sm" href={api.projectUrl(`/api/tickets/${encodeURIComponent(ticket.id)}/result?download=1`)} download>{t('ex.result.download')}</a></div><pre className="result-text">{resultText}</pre></> : null}
+          {logText ? <><div className="row spread" style={{ marginTop: 8 }}><div className="artifact-name" style={{ marginTop: 0 }}>worker.log</div><a className="btn ghost sm" href={api.projectUrl(`/api/tickets/${encodeURIComponent(ticket.id)}/log?download=1`)} download>{t('ex.log.download')}</a></div><pre className="result-text">{logText}</pre></> : null}
         </div>
       ) : null}
 

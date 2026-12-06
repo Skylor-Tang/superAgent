@@ -1,9 +1,31 @@
 /** The panel's only I/O: typed calls against the management API, and a hook that keeps a page fresh. */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Conversation, DecisionRow, HealthRow, HistoryRow, Overview, SearchResult, SettingsView, Sources, State, TicketDetail, TicketRow, ThreadDetail, ThreadRow } from './types.ts'
+import type { Conversation, DecisionRow, HealthRow, HistoryRow, Overview, ProjectSummary, ProjectsView, SearchResult, SettingsView, Sources, State, TicketDetail, TicketRow, ThreadDetail, ThreadRow } from './types.ts'
+
+const PROJECT_KEY = 'superagent.project'
+/** The chosen project is a browser preference, not a server setting: two tabs may watch different projects. */
+let projectId = (() => {
+  try { return window.localStorage.getItem(PROJECT_KEY) ?? '' } catch { return '' }
+})()
+
+export const activeProject = (): string => projectId
+export const setProject = (id: string): void => {
+  projectId = id
+  try { window.localStorage.setItem(PROJECT_KEY, id) } catch { /* private mode still works in memory */ }
+}
+
+/** Add the active project to an API path, without touching global project management or the open health probe. */
+export const projectUrl = (path: string): string => {
+  if (!path.startsWith('/api/') || path.startsWith('/api/projects') || path === '/api/healthz') return path
+  if (!projectId) return path
+  const [base, query = ''] = path.split('?')
+  const search = new URLSearchParams(query)
+  search.set('project', projectId)
+  return `${base}?${search.toString()}`
+}
 
 const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
-  const response = await fetch(path, {
+  const response = await fetch(projectUrl(path), {
     ...init,
     headers: { accept: 'application/json', 'content-type': 'application/json', ...init?.headers },
     signal: init?.signal ?? AbortSignal.timeout(15_000),
@@ -17,6 +39,12 @@ const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
 }
 
 export const api = {
+  projects: () => request<ProjectsView>('/api/projects'),
+  createProject: (name: string, root: string) =>
+    request<ProjectSummary>('/api/projects', { method: 'POST', body: JSON.stringify({ name, root }) }),
+  updateProject: (id: string, value: { name?: string; root?: string }) =>
+    request<ProjectSummary>(`/api/projects/${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify(value) }),
+  projectUrl,
   state: () => request<State>('/api/state'),
   health: () => request<HealthRow[]>('/api/health'),
   overview: () => request<Overview>('/api/overview'),

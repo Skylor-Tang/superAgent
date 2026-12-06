@@ -39,6 +39,8 @@ export interface RuntimeOptions {
   promptsDir?: string
   /** Encrypts stored model/source secrets; `SUPERAGENT_SECRET_KEY` unless a test pins one. */
   secretKey?: string
+  /** The checkout a worker may act in; the project registry supplies it, and the panel can change it. */
+  projectRoot?: string
   /**
    * Extra `Host` headers the API accepts besides loopback, for a reverse proxy or a tunnel. Empty by default: a panel on
    * this machine stays reachable only by its own address unless a deployment explicitly widens it.
@@ -51,6 +53,7 @@ type RoutePayload = { triggerId: string }
 
 export class Runtime {
   readonly stateDir: string
+  private projectRootValue: string
   readonly store: Store
   readonly health = new HealthBoard()
   /** Loopback always works; these are the extra `Host` values a proxy or tunnel may present. */
@@ -75,6 +78,7 @@ export class Runtime {
 
   constructor(options: RuntimeOptions) {
     this.stateDir = options.stateDir
+    this.projectRootValue = options.projectRoot ?? process.env.DSH_SUPERAGENT_ROOT ?? process.cwd()
     mkdirSync(options.stateDir, { recursive: true })
     const configuredHosts = options.allowedHosts ?? (process.env.SUPERAGENT_ALLOWED_HOSTS ?? '').split(',')
     this.allowedHosts = new Set(configuredHosts.map(value => value.trim().toLowerCase()).filter(Boolean))
@@ -99,7 +103,7 @@ export class Runtime {
     this.outbox = new Outbox(this.store, this.registry, this.health, this.effects)
     this.executor = new LocalExecutor({
       store: this.store, effects: this.effects, engine: () => this.engine, settings: () => this.settings.current(),
-      health: this.health, ...options.now ? { now: options.now } : {},
+      health: this.health, projectRoot: () => this.projectRoot, ...options.now ? { now: options.now } : {},
       onResult: (ticket, summary) => this.openReview(ticket, summary),
     })
 
@@ -137,6 +141,10 @@ export class Runtime {
     this.ensureSourceBlocks()
     this.recordPrompts()
   }
+
+  /** The checkout workers operate in; a project setting, not a Ticket's artifact directory. */
+  get projectRoot(): string { return this.projectRootValue }
+  setProjectRoot(root: string): void { this.projectRootValue = root }
 
   /** What the state directory costs and holds, for the health page rather than for a domain decision. */
   storage() {
