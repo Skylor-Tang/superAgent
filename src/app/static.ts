@@ -1,6 +1,6 @@
 /** Serve the built panel, with an SPA fallback, and nothing else. */
 import { createReadStream, existsSync, statSync } from 'node:fs'
-import { extname, join, normalize, resolve } from 'node:path'
+import { extname, join, normalize, resolve, sep } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 const SECURITY_HEADERS = {
@@ -33,7 +33,9 @@ export function serveStatic(root: string, request: IncomingMessage, response: Se
   }
   const path = normalize(decoded).replace(/^(\.\.[/\\])+/, '')
   const file = resolve(root, `.${path}`)
-  const inside = file.startsWith(resolve(root))
+  const rootPath = resolve(root)
+  // A prefix check without the separator would accept a sibling directory such as `<root>2`.
+  const inside = file === rootPath || file.startsWith(`${rootPath}${sep}`)
   const target = inside && existsSync(file) && statSync(file).isFile() ? file : join(root, 'index.html')
   if (!existsSync(target)) {
     response.writeHead(503, { ...SECURITY_HEADERS, 'content-type': 'text/plain; charset=utf-8' })

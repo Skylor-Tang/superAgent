@@ -31,6 +31,8 @@ export interface TicketRow {
   report?: { state: string; summary: string; at: string }
   question?: string
   retryable: boolean
+  /** Threads the Ticket still follows unclosed, such as review topics a bulk accept can close. */
+  openFollows?: string[]
   ended?: { at: string; by: string; outcome: string; reason?: string }
   deliveryError?: string
 }
@@ -47,6 +49,12 @@ export interface ThreadRow {
   lastDecision?: { kind: string; at: string; reason: string }
 }
 
+export interface DecisionAudit {
+  ruleAssessments?: { rule_id: string; matched: boolean; reason: string }[]
+  direction?: { implementation_requested: boolean; target_basis: string; requires_design_decision: boolean; evidence: string }
+  intentEvidence?: string
+}
+
 export interface DecisionRow {
   id: string
   threadKey: string
@@ -60,6 +68,7 @@ export interface DecisionRow {
   ticketId?: string
   rules: string[]
   wouldAccept?: { title?: string; scope?: string }
+  audit?: DecisionAudit
   dismissed: boolean
 }
 
@@ -109,6 +118,7 @@ export function createViews(runtime: Runtime) {
 
   const ticketRow = (ticket: Ticket): TicketRow => {
     const origin = store.triggers.get(ticket.origin.triggerId)
+    const openFollows = (ticket.follows ?? []).filter(follow => !follow.closed).map(follow => follow.thread)
     return {
       id: ticket.id,
       title: ticket.title,
@@ -123,26 +133,45 @@ export function createViews(runtime: Runtime) {
       ...latestReport(ticket) ? { report: latestReport(ticket)! } : {},
       ...ticket.attention ? { question: ticket.attention.question } : {},
       retryable: canRetry(ticket),
+      ...openFollows.length ? { openFollows } : {},
       ...ticket.ended ? { ended: ticket.ended } : {},
       ...ticket.delivery ? { deliveryError: ticket.delivery.error } : {},
     }
   }
 
-  const decisionRow = (decision: Decision): DecisionRow => ({
-    id: decision.id,
-    threadKey: decision.threadKey,
-    threadLabel: labelOf(decision.threadKey),
-    at: decision.at,
-    kind: decision.kind,
-    strength: decision.strength,
-    reason: reasonText(decision.reason),
-    reasonCodes: decision.reason.map(reason => reason.code),
-    triggerIds: decision.triggerIds,
-    ...decision.ticketId ? { ticketId: decision.ticketId } : {},
-    rules: decision.mandate?.basis.rules ?? [],
-    ...decision.audit?.would_accept ? { wouldAccept: decision.audit.proposal as { title?: string; scope?: string } } : {},
-    dismissed: !!decision.dismissed,
-  })
+  /** The part of a decision's audit a person can read: what each rule said, and why the direction was settled. */
+  const auditOf = (audit: Record<string, unknown> | undefined): DecisionAudit | undefined => {
+    if (!audit) return undefined
+    const direction = audit.direction
+    return {
+      ...Array.isArray(audit.rule_assessments)
+        ? { ruleAssessments: audit.rule_assessments as NonNullable<DecisionAudit['ruleAssessments']> } : {},
+      ...direction && typeof direction === 'object'
+        ? { direction: direction as NonNullable<DecisionAudit['direction']> } : {},
+      ...typeof audit.intent_evidence === 'string' ? { intentEvidence: audit.intent_evidence } : {},
+    }
+  }
+
+  const decisionRow = (decision: Decision): DecisionRow => {
+    const audit = auditOf(decision.audit)
+    return {
+      id: decision.id,
+      threadKey: decision.threadKey,
+      threadLabel: labelOf(decision.threadKey),
+      at: decision.at,
+      kind: decision.kind,
+      strength: decision.strength,
+      // The trigger id is useful in logs, but the row already lists the triggers; keep the sentence for people.
+      reason: decision.reason.map(item => reasonText({ ...item, triggerId: undefined })).join('; '),
+      reasonCodes: decision.reason.map(reason => reason.code),
+      triggerIds: decision.triggerIds,
+      ...decision.ticketId ? { ticketId: decision.ticketId } : {},
+      rules: decision.mandate?.basis.rules ?? [],
+      ...decision.audit?.would_accept ? { wouldAccept: decision.audit.proposal as { title?: string; scope?: string } } : {},
+      ...audit ? { audit } : {},
+      dismissed: !!decision.dismissed,
+    }
+  }
 
   const triggerRow = (trigger: Trigger): TriggerRow => {
     const disposition = store.triggers.disposition(trigger.id)
@@ -422,21 +451,23 @@ export function createViews(runtime: Runtime) {
         }),
         judge: runtime.judgeLabel(),
         stateDir: runtime.stateDir,
+        storage: runtime.storage(),
       }
     },
 
     history() { return runtime.settings.history(30) },
 
-    /** The header search: Triggers by text or id, Threads by label or key, Tickets by title. */
+    /** The header search: Triggers by text or id, Threads by label or key, Tickets by title, Decisions by reason/audit. */
     search(query: string) {
       const needle = query.trim().toLowerCase()
-      if (!needle) return { triggers: [], threads: [], tickets: [] }
+      if (!needle) return { triggers: [], threads: [], tickets: [], decisions: [] }
       return {
         triggers: store.searchTriggers(needle, 8).map(triggerRow),
         threads: threads().filter(thread => thread.key.toLowerCase().includes(needle) || threadLabel(thread, thread.key).toLowerCase().includes(needle))
           .slice(0, 6).map(thread => ({ key: thread.key, label: threadLabel(thread, thread.key), source: thread.ref.source })),
         tickets: tickets().filter(ticket => ticket.title.toLowerCase().includes(needle) || ticket.id.includes(needle))
           .slice(0, 6).map(ticketRow),
+        decisions: store.searchDecisions(needle, 6).map(decisionRow),
       }
     },
   }

@@ -6,7 +6,7 @@ import { ago, Btn, Card, CardHead, Chip, Dot, Empty, Icon, LoadError, Segmented,
 import type { ForumMessage } from '../types.ts'
 import { useLocale } from '../locale.tsx'
 
-export function SourcePage({ go, notify, param }: PageProps) {
+export function SourcePage({ go, notify, param, query }: PageProps) {
   const { t, pick } = useLocale()
   const sources = useQuery(() => api.sources(), [], 4_000)
   const [active, setActive] = useState<string | undefined>(param)
@@ -80,7 +80,15 @@ export function SourcePage({ go, notify, param }: PageProps) {
         ))}
       </div>
 
-      {instance && forum ? <Conversation sourceId={instance.id} enabled={instance.enabled} notify={notify} /> : null}
+      {instance && forum ? (
+        <Conversation sourceId={instance.id} enabled={instance.enabled} notify={notify}
+          initialRoom={query?.get('room') ?? undefined} initialTopic={query?.get('topic') ?? undefined}
+          onSelect={(room, topic) => {
+            const next = new URLSearchParams({ room })
+            if (topic) next.set('topic', topic)
+            go('source', instance.id, next)
+          }} />
+      ) : null}
 
       {instance && !forum ? (
         <Card>
@@ -167,10 +175,14 @@ function Stat({ label, value }: { label: string; value: number }) {
  * The conversation a Source owns. Writing here is writing to the Source: the message becomes a Trigger, and the agent's
  * answer comes back through the same Channel, not through this component.
  */
-function Conversation({ sourceId, enabled, notify }: { sourceId: string; enabled: boolean; notify: (text: string, error?: boolean) => void }) {
+function Conversation({ sourceId, enabled, notify, initialRoom, initialTopic, onSelect }: {
+  sourceId: string; enabled: boolean; notify: (text: string, error?: boolean) => void
+  initialRoom?: string; initialTopic?: string; onSelect: (room: string, topic?: string) => void
+}) {
   const { t, pick } = useLocale()
-  const [room, setRoom] = useState<string>()
-  const [topic, setTopic] = useState<string | undefined>()
+  const [room, setRoom] = useState<string | undefined>(initialRoom)
+  const [topic, setTopic] = useState<string | undefined>(initialTopic)
+  const [newTopic, setNewTopic] = useState('')
   const [draft, setDraft] = useState('')
   const [actor, setActor] = useState('mei')
   const [asBot, setAsBot] = useState(false)
@@ -180,10 +192,17 @@ function Conversation({ sourceId, enabled, notify }: { sourceId: string; enabled
   const instance = scopes.data?.instances.find(item => item.id === sourceId)
   const rooms = instance?.scopes ?? []
   const agentName = String(instance?.config.agent ?? 'superagent')
-  const current = room ?? rooms[0]?.id
+  const current = rooms.some(item => item.id === room) ? room : rooms[0]?.id
   const conversation = useQuery(
     () => current ? api.conversation(sourceId, current, topic) : Promise.resolve(undefined),
     [sourceId, current, topic], 2_500)
+
+  // A link from a Ticket names a room and topic; when it changes, follow it without remounting the Source page.
+  useEffect(() => {
+    setRoom(initialRoom)
+    setTopic(initialTopic)
+    setNewTopic('')
+  }, [initialRoom, initialTopic, sourceId])
 
   const list = useRef<HTMLDivElement>(null)
   const nearBottom = useRef(true)
@@ -198,10 +217,11 @@ function Conversation({ sourceId, enabled, notify }: { sourceId: string; enabled
   const send = async () => {
     if (!enabled || !draft.trim() || !current) return
     setSending(true)
+    const outgoingTopic = newTopic.trim() || topic
     try {
       await api.post(sourceId, {
         room: current,
-        ...topic ? { topic } : {},
+        ...outgoingTopic ? { topic: outgoingTopic } : {},
         actor: asBot ? 'ci-bot' : actor,
         actorName: asBot ? 'ci-bot' : ({ mei: 'Mei', lin: 'Lin', stranger: 'Stranger' }[actor] ?? actor),
         text: draft.trim(),
@@ -209,6 +229,9 @@ function Conversation({ sourceId, enabled, notify }: { sourceId: string; enabled
         ...mention ? { addressed: 'mention' as const } : {},
       })
       setDraft('')
+      setNewTopic('')
+      if (outgoingTopic) setTopic(outgoingTopic)
+      if (current) onSelect(current, outgoingTopic || undefined)
       conversation.reload()
       notify(t('src.posted'))
     } catch (error) {
@@ -227,7 +250,7 @@ function Conversation({ sourceId, enabled, notify }: { sourceId: string; enabled
           <Segmented
             value={current ?? ''}
             options={rooms.map(scope => ({ value: scope.id, label: `${pick(scope.label)}${scope.observed ? t('src.scope.all') : ''}` }))}
-            onChange={value => { setRoom(value); setTopic(undefined) }}
+            onChange={value => { setRoom(value); setTopic(undefined); setNewTopic(''); onSelect(value) }}
           />
         }
       />
@@ -235,12 +258,13 @@ function Conversation({ sourceId, enabled, notify }: { sourceId: string; enabled
         <div className="card-body" style={{ paddingTop: 8, paddingBottom: 0 }}>
           <div className="row wrap" style={{ gap: 6 }}>
             <span className="faint" style={{ fontSize: 11 }}>{t('src.topic')}</span>
-            <button className={`chip ${!topic ? 'teal' : 'line'}`} style={{ border: 0, cursor: 'pointer' }} onClick={() => setTopic(undefined)}>
+            <button className={`chip ${!topic ? 'teal' : 'line'}`} style={{ border: 0, cursor: 'pointer' }}
+              onClick={() => { setTopic(undefined); setNewTopic(''); if (current) onSelect(current) }}>
               {t('src.topic.main')}
             </button>
             {conversation.data.topics.map(item => (
               <button key={item.topic} className={`chip ${topic === item.topic ? 'teal' : 'line'}`} style={{ border: 0, cursor: 'pointer' }}
-                onClick={() => setTopic(item.topic)}>{item.topic} · {item.messages}</button>
+                onClick={() => { setTopic(item.topic); setNewTopic(''); if (current) onSelect(current, item.topic) }}>{item.topic} · {item.messages}</button>
             ))}
           </div>
         </div>
@@ -270,6 +294,9 @@ function Conversation({ sourceId, enabled, notify }: { sourceId: string; enabled
           />
           {!enabled ? <div className="tl-note warn">{t('src.disabledHint')}</div> : null}
           <div className="row wrap">
+            <input value={newTopic} onChange={event => setNewTopic(event.target.value)}
+              placeholder={t('src.topic.placeholder')} aria-label={t('src.topic.aria')}
+              title={t('src.topic.hint')} style={{ width: 156 }} disabled={!enabled} />
             <select value={actor} onChange={event => setActor(event.target.value)} style={{ width: 108 }} disabled={asBot} aria-label={t('src.aria.sender')}>
               <option value="mei">{t('src.sender.mei')}</option>
               <option value="lin">{t('src.sender.lin')}</option>

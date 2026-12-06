@@ -20,6 +20,17 @@ import { Later, type Effects } from './effects.ts'
 import { workerEnv } from './llm.ts'
 import type { HealthBoard } from './health.ts'
 import { reasonText } from '../core/reasons.ts'
+import { UserError } from '../core/errors.ts'
+import { killTree } from '../worker/process.ts'
+
+/** The host environment a worker/prepare command may see: never the panel's Basic credentials. */
+export function workerBaseEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const copy = { ...env }
+  delete copy.SUPERAGENT_AUTH_USER
+  delete copy.SUPERAGENT_AUTH_PASSWORD
+  delete copy.SUPERAGENT_SECRET_KEY
+  return copy
+}
 
 const NEEDS_CONFIRMATION = /(需要确认|确认一下|你确认|不确定|要不要|选哪个|which one|should i|do you want|can you confirm)/i
 /** A prepare command runs once per Ticket; it must not hold a worker slot forever. */
@@ -284,7 +295,10 @@ export class LocalExecutor implements Executor {
       // A result is a Channel write, and only a ready Ticket may make one: the rule lives in the domain, not here.
       try {
         this.engine().reply({ purpose: 'result', ticketId, text: summary })
-      } catch { /* a Ticket without a channel keeps its result in the panel */ }
+      } catch (error) {
+        // A Ticket without a Channel is a normal outcome; a reachable Channel that refuses the write is not.
+        if (!(error instanceof UserError)) this.health.fail('reply', error instanceof Error ? error.message : String(error))
+      }
       this.health.ok('worker', 'reported ready')
     } catch (error) {
       if (controller.signal.aborted) return
@@ -349,14 +363,40 @@ export class LocalExecutor implements Executor {
   /** Run a command in a Ticket's directory, capturing its output. Credentials never appear here. */
   private run(command: string, cwd: string, env?: Record<string, string>, signal?: AbortSignal):
     Promise<{ code: number; stdout: string; stderr: string }> {
-    return new Promise((resolve, reject) => {
-      const child = spawn('sh', ['-c', command], { cwd, env: { ...process.env, ...env }, signal })
-      let stdout = ''
-      let stderr = ''
-      child.stdout?.on('data', (chunk: { toString(): string }) => { stdout += String(chunk) })
-      child.stderr?.on('data', (chunk: { toString(): string }) => { stderr += String(chunk) })
-      child.on('error', (error: Error) => reject(error))
-      child.on('close', (code: number | null) => resolve({ code: code ?? 0, stdout, stderr }))
+    const { promise, resolve, reject } = Promise.withResolvers<{ code: number; stdout: string; stderr: string }>()
+    // `detached` on POSIX makes the shell a process-group leader, so abort can kill the whole tree instead of orphaning
+    // the command's children. Windows uses `taskkill /T` for the same reason.
+    const child = spawn('sh', ['-c', command], {
+      cwd, env: workerBaseEnv({ ...process.env, ...env }), detached: process.platform !== 'win32',
     })
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+    let aborting = false
+    const settle = (finish: () => void): void => {
+      if (settled) return
+      settled = true
+      signal?.removeEventListener('abort', onAbort)
+      finish()
+    }
+    const onAbort = (): void => {
+      if (aborting) return
+      aborting = true
+      void killTree(child).finally(() => settle(() => {
+        const reason = signal?.reason
+        reject(reason instanceof Error ? reason : new Error(String(reason ?? 'aborted')))
+      }))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    if (signal?.aborted) onAbort()
+    child.stdout?.on('data', (chunk: { toString(): string }) => { stdout += String(chunk) })
+    child.stderr?.on('data', (chunk: { toString(): string }) => { stderr += String(chunk) })
+    child.on('error', (error: Error) => settle(() => reject(error)))
+    child.on('close', (code: number | null) => {
+      // An abort waits for `killTree`, so the handler never returns while a descendant still holds the directory.
+      if (aborting) return
+      settle(() => resolve({ code: code ?? 0, stdout, stderr }))
+    })
+    return promise
   }
 }

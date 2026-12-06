@@ -10,11 +10,14 @@
 
 const base = (process.argv[2] ?? process.env.SUPERAGENT_URL ?? 'http://127.0.0.1:8888').replace(/\/$/, '')
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+const auth = process.env.SUPERAGENT_AUTH_PASSWORD
+  ? { authorization: `Basic ${Buffer.from(`${process.env.SUPERAGENT_AUTH_USER || 'superagent'}:${process.env.SUPERAGENT_AUTH_PASSWORD}`).toString('base64')}` }
+  : {}
 
 const call = async (path, body) => {
   const response = await fetch(`${base}${path}`, {
     method: body === undefined ? 'GET' : 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { ...auth, 'content-type': 'application/json' },
     ...body === undefined ? {} : { body: JSON.stringify(body) },
   })
   const text = await response.text()

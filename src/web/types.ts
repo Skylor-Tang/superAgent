@@ -24,6 +24,7 @@ export interface TicketRow {
   report?: { state: string; summary: string; at: string }
   question?: string
   retryable: boolean
+  openFollows?: string[]
   ended?: { at: string; by: string; outcome: string; reason?: string }
   deliveryError?: string
 }
@@ -40,6 +41,12 @@ export interface ThreadRow {
   lastDecision?: { kind: string; at: string; reason: string }
 }
 
+export interface DecisionAudit {
+  ruleAssessments?: { rule_id: string; matched: boolean; reason: string }[]
+  direction?: { implementation_requested: boolean; target_basis: string; requires_design_decision: boolean; evidence: string }
+  intentEvidence?: string
+}
+
 export interface DecisionRow {
   id: string
   threadKey: string
@@ -53,6 +60,7 @@ export interface DecisionRow {
   ticketId?: string
   rules: string[]
   wouldAccept?: { title?: string; scope?: string }
+  audit?: DecisionAudit
   dismissed: boolean
 }
 
@@ -218,6 +226,14 @@ export interface TicketDetail extends TicketRow {
   answerTo?: string
 }
 
+export interface StorageView {
+  file: string
+  bytes: number
+  walBytes: number
+  shmBytes: number
+  counts: { triggers: number; threads: number; tickets: number; decisions: number; events: number; receipts: number }
+}
+
 export interface SettingsView {
   revision: number
   policyVersion: string
@@ -236,6 +252,7 @@ export interface SettingsView {
     problem?: string }[]
   judge: { name: string; detail: string }
   stateDir: string
+  storage: StorageView
 }
 
 export interface HistoryRow { revision: number; at: string; origin: string; json: string; summary: string }
@@ -244,4 +261,5 @@ export interface SearchResult {
   triggers: TriggerRow[]
   threads: { key: string; label: string; source: string }[]
   tickets: TicketRow[]
+  decisions: DecisionRow[]
 }

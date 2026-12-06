@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { writeFileSync } from 'node:fs'
+import { basicAuthFromEnv, basicAuthHeader } from '../src/app/auth.ts'
 /**
  * `sa` — the panel's commands as a terminal, so a supervisor never has to write curl.
  *
@@ -43,13 +44,15 @@ const parse = (args: string[]): Parsed => {
 
 const json = argv.includes('--json')
 const parsed = parse(argv.filter(arg => arg !== '--json'))
+const auth = basicAuthFromEnv()
+const authHeader: Record<string, string> = auth ? { authorization: basicAuthHeader(auth) } : {}
 
 interface Failure { error?: string; message?: string }
 
 const call = async (method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> => {
   const response = await fetch(`${base}${path}`, {
     method,
-    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    headers: { ...authHeader, ...body === undefined ? {} : { 'content-type': 'application/json' } },
     ...body === undefined ? {} : { body: JSON.stringify(body) },
   })
   const text = await response.text()
@@ -257,11 +260,17 @@ const commands: Record<string, () => Promise<void>> = {
 
   async backup() {
     const file = parsed.rest[0] ?? `superagent-backup-${new Date().toISOString().slice(0, 10)}.sqlite`
-    const response = await fetch(`${base}/api/backup`)
+    const response = await fetch(`${base}/api/backup`, { headers: authHeader })
     if (!response.ok) throw new Error(`${response.status} ${(await response.text()).slice(0, 300)}`)
     const bytes = Buffer.from(await response.arrayBuffer())
     writeFileSync(file, bytes)
     console.log(`wrote ${file} (${bytes.length} bytes)`)
+  },
+
+  async prune() {
+    const days = Number(parsed.flag('days') ?? 30)
+    const result = await call('POST', '/api/maintenance/prune-receipts', { days }) as { deleted: number; before: string }
+    out(result, (value: { deleted: number; before: string }) => `pruned ${value.deleted} receipt(s) before ${value.before}`)
   },
 
   async 'test-llm'() {
@@ -294,9 +303,11 @@ const help = `sa — superagent from the terminal. API at ${base} (SUPERAGENT_UR
   sa search <query>
   sa result <id>                print the ticket's RESULT.md
   sa backup [file]              write a consistent SQLite snapshot
+  sa prune [--days 30]          delete settled receipts older than the window
   sa test-llm [judge|worker]    one round trip to the saved endpoint
 
-  --json                        print the API's payload instead of the panel's lines`
+  --json                        print the API's payload instead of the panel's lines
+  SUPERAGENT_AUTH_USER/PASSWORD are sent as Basic auth when set`
 
 try {
   const run = commands[parsed.command]

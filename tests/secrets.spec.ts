@@ -23,6 +23,42 @@ const withRuntime = async (run: (runtime: Runtime) => Promise<void>): Promise<vo
   }
 }
 
+test('with a secret key, source and model keys are encrypted at rest but readable in memory', async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'superagent-secrets-key-'))
+  const runtime = new Runtime({ stateDir, judge: heuristicJudge, secretKey: 'correct horse battery staple' })
+  try {
+    await runtime.start()
+    const token = 'ghp_encrypted_source_token_123456'
+    const defaults = runtime.registry.kind('github')!.defaults!().config
+    runtime.settings.save('source:github', {
+      enabled: true, config: { ...defaults, repo: 'acme/web', token },
+    }, runtime.settings.revision(), 'tool')
+    runtime.settings.save('llm', {
+      judge: { baseUrl: 'https://api.example/v1', model: 'judge', apiKey: 'sk-judge-secret' },
+      worker: { baseUrl: '', model: 'worker', apiKey: 'sk-worker-secret' },
+    }, runtime.settings.revision(), 'panel')
+
+    const sourceRaw = runtime.store.kvGet('settings-block:source:github')!
+    assert.match(sourceRaw, /enc:v1\./)
+    assert.ok(!sourceRaw.includes(token), 'the source token is not stored in plaintext')
+    assert.equal(runtime.settings.current().sources.github?.config.token, token, 'the in-memory config is decrypted')
+    const llmRaw = runtime.store.kvGet('settings-block:llm')!
+    assert.match(llmRaw, /enc:v1\./)
+    assert.ok(!llmRaw.includes('sk-judge-secret'))
+    assert.equal(runtime.settings.current().llm.judge.apiKey, 'sk-judge-secret')
+    assert.equal(runtime.settings.current().llm.worker.apiKey, 'sk-worker-secret')
+
+    const view = createViews(runtime).settings()
+    assert.equal(view.sources.find(source => source.id === 'github')?.config.token, '')
+    assert.equal(view.settings.llm.judge.hasKey, true)
+    assert.ok(!JSON.stringify([view, runtime.settings.history()]).includes(token))
+    assert.ok(!JSON.stringify([view, runtime.settings.history()]).includes('sk-judge-secret'))
+  } finally {
+    await runtime.stop()
+    rmSync(stateDir, { recursive: true, force: true })
+  }
+})
+
 test('a source secret never leaves the server, empty keeps it and null clears it', async () => {
   const token = 'ghp_this_must_not_reach_the_panel_123456'
   await withRuntime(async runtime => {

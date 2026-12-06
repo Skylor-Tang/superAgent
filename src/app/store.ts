@@ -194,6 +194,22 @@ export class Store implements Repositories {
       : 'SELECT COUNT(*) AS n FROM decision', ...(kind ? [kind] : []))?.n ?? 0),
   }
 
+  /** The counts a person reads on the health page, in one query rather than six full scans. */
+  storageCounts(): { triggers: number; threads: number; tickets: number; decisions: number; events: number; receipts: number } {
+    const row = this.one<{ triggers: number; threads: number; tickets: number; decisions: number; events: number; receipts: number }>(
+      `SELECT
+        (SELECT COUNT(*) FROM trigger) AS triggers,
+        (SELECT COUNT(*) FROM thread) AS threads,
+        (SELECT COUNT(*) FROM ticket) AS tickets,
+        (SELECT COUNT(*) FROM decision) AS decisions,
+        (SELECT COUNT(*) FROM event) AS events,
+        (SELECT COUNT(*) FROM outbox) AS receipts`)
+    return {
+      triggers: Number(row?.triggers ?? 0), threads: Number(row?.threads ?? 0), tickets: Number(row?.tickets ?? 0),
+      decisions: Number(row?.decisions ?? 0), events: Number(row?.events ?? 0), receipts: Number(row?.receipts ?? 0),
+    }
+  }
+
   /** Counts of the Decisions in a window, from SQL rather than a capped in-memory list. */
   decisionFlow(since: string): { judged: number; accepted: number; ignored: number; stopped: number; unavailable: number } {
     const row = this.one<{ judged: number; accepted: number; ignored: number; stopped: number; unavailable: number }>(
@@ -333,6 +349,17 @@ export class Store implements Repositories {
       WHERE id = ? AND status = 'pending'`).run(id)
   }
 
+  /**
+   * Delete settled receipts older than `before`. A pending message is never removed: it is still a promise to a Channel.
+   * Returns how many rows went away, so the caller can report something true.
+   */
+  pruneReceipts(before: string): number {
+    const result = this.db.prepare(
+      "DELETE FROM outbox WHERE status != 'pending' AND json_extract(json, '$.at') < ?",
+    ).run(before)
+    return Number(result.changes)
+  }
+
   receipts(limit = 100): Receipt[] {
     return this.all<OutboxRow>(`SELECT ${OUTBOX_COLUMNS} FROM outbox ORDER BY rowid DESC LIMIT ?`, limit)
       .map(row => Store.receiptOf(row))
@@ -405,6 +432,14 @@ export class Store implements Repositories {
     const pattern = `%${query.replace(/[\\%_]/g, match => `\\${match}`)}%`
     return Store.parseAll<Trigger>(this.all<{ json: string }>(
       "SELECT json FROM trigger WHERE id LIKE ? ESCAPE '\\' OR json_extract(json, '$.text') LIKE ? ESCAPE '\\' ORDER BY at DESC LIMIT ?",
+      pattern, pattern, limit))
+  }
+
+  /** Decisions whose id or recorded reason/audit text matches a search term, newest first. */
+  searchDecisions(query: string, limit = 6): Decision[] {
+    const pattern = `%${query.replace(/[\\%_]/g, match => `\\${match}`)}%`
+    return Store.parseAll<Decision>(this.all<{ json: string }>(
+      "SELECT json FROM decision WHERE id LIKE ? ESCAPE '\\' OR json LIKE ? ESCAPE '\\' ORDER BY at DESC LIMIT ?",
       pattern, pattern, limit))
   }
 

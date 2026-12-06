@@ -51,9 +51,40 @@ export const api = {
   retryReceipt: (id: string) => request<{ retried: boolean }>(`/api/receipts/${encodeURIComponent(id)}/retry`, { method: 'POST', body: '{}' }),
   search: (query: string) => request<SearchResult>(`/api/search?q=${encodeURIComponent(query)}`),
   testLlm: (role: 'judge' | 'worker') => request<{ ok: boolean; model: string; from: 'panel' | 'env'; latencyMs?: number; error?: string }>('/api/llm/test', { method: 'POST', body: JSON.stringify({ role }) }),
+  pruneReceipts: (days: number) =>
+    request<{ deleted: number; before: string }>('/api/maintenance/prune-receipts', { method: 'POST', body: JSON.stringify({ days }) }),
 }
 
 export interface Query<T> { data?: T; error?: string; loading: boolean; reload: () => void }
+
+/**
+ * A small string choice remembered for this tab: filters survive navigation and reload without becoming a permanent,
+ * invisible preference. A stored value that is no longer valid falls back to the page's own default.
+ */
+export function useStoredChoice<T extends string>(
+  key: string, initial: T, allowed: readonly T[], preferred?: T,
+): [T, (value: T) => void] {
+  const [value, setValue] = useState<T>(() => {
+    if (preferred) return preferred
+    try {
+      const stored = window.sessionStorage.getItem(key)
+      return stored && (allowed as readonly string[]).includes(stored) ? stored as T : initial
+    } catch {
+      return initial
+    }
+  })
+  // A URL parameter is an explicit instruction: it wins over the remembered value and survives back/forward.
+  useEffect(() => {
+    if (preferred === undefined) return
+    setValue(preferred)
+    try { window.sessionStorage.setItem(key, preferred) } catch { /* private mode still works in memory */ }
+  }, [key, preferred])
+  const set = useCallback((next: T) => {
+    setValue(next)
+    try { window.sessionStorage.setItem(key, next) } catch { /* private mode still works in memory */ }
+  }, [key])
+  return [value, set]
+}
 
 /**
  * Keep a value fresh. `intervalMs` re-reads on a timer, which is how the panel stays honest about a system that changes
@@ -80,8 +111,19 @@ export function useQuery<T>(load: () => Promise<T>, deps: unknown[], intervalMs?
 
   useEffect(() => {
     if (!intervalMs) return
-    const timer = setInterval(() => setTick(value => value + 1), intervalMs)
-    return () => clearInterval(timer)
+    // A hidden tab does not poll: background work should not keep a laptop awake to redraw a screen nobody is reading.
+    // Becoming visible asks for one immediate read, so the first glance is fresh rather than one interval old.
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') setTick(value => value + 1)
+    }, intervalMs)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') setTick(value => value + 1)
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [intervalMs])
 
   const reload = useCallback(() => setTick(value => value + 1), [])

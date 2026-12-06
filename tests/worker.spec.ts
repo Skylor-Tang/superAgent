@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { heuristicJudge } from '../src/app/assessor.ts'
+import { workerBaseEnv } from '../src/app/executor.ts'
 import { Runtime } from '../src/app/runtime.ts'
 import { runWorker, type ModelReply, type ToolCall, type WorkerMessage, type WorkerModel } from '../src/worker/agent.ts'
 
@@ -50,6 +51,16 @@ const call = (name: string, args: Record<string, unknown>, id = `call-${name}`):
   ({ id, name, arguments: JSON.stringify(args) })
 
 const done = (content: string): ModelReply => ({ content, toolCalls: [] })
+
+test('the worker environment never carries the panel credentials', () => {
+  const env = workerBaseEnv({
+    SUPERAGENT_AUTH_USER: 'mei', SUPERAGENT_AUTH_PASSWORD: 'secret', SUPERAGENT_SECRET_KEY: 'key', KEEP_ME: 'yes',
+  })
+  assert.equal(env.SUPERAGENT_AUTH_USER, undefined)
+  assert.equal(env.SUPERAGENT_AUTH_PASSWORD, undefined)
+  assert.equal(env.SUPERAGENT_SECRET_KEY, undefined)
+  assert.equal(env.KEEP_ME, 'yes', 'unrelated environment values still reach the worker')
+})
 
 test('a worker changes the file it was asked about and answers in its own words', async () => {
   await withRoot(async root => {
@@ -175,8 +186,9 @@ test('the executor drives the worker agent end to end: the file changes and the 
   try {
     await runtime.start()
     runtime.settings.save('eval', { ...runtime.settings.current().eval, mode: 'auto' }, runtime.settings.revision(), 'tool')
+    // `node` with a quoted path works under both `/bin/sh` and Git Bash on Windows; the extensionless wrapper does not.
     runtime.settings.save('executor', {
-      maxWorkers: 1, directory: join(root, 'work'), prepare: '', workerCommand: join(repo, 'bin/worker-agent'),
+      maxWorkers: 1, directory: join(root, 'work'), prepare: '', workerCommand: `node "${join(repo, 'bin', 'worker-agent.ts')}"`,
     }, runtime.settings.revision(), 'tool')
 
     await runtime.registry.post('forum', {

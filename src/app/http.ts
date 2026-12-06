@@ -24,6 +24,7 @@ import type { Reply } from '../core/replies.ts'
 type ApiResult = ReturnType<Views[keyof Views]>
   | { paused: boolean } | { queued: boolean } | { dropped: boolean } | { asked: boolean } | { retried: boolean }
   | { revision: number; policyVersion: string } | { triggerId: string } | { ok: true }
+  | { deleted: number; before: string }
   | { received: 'stored' | 'duplicate' | 'filtered' | 'ignored' }
   | { ok: boolean; model: string; from: 'panel' | 'env'; latencyMs?: number; error?: string }
   | { closed: boolean; outcome: 'merged' | 'closed' }
@@ -72,11 +73,25 @@ const readBody = async (request: IncomingMessage): Promise<{ body: Record<string
   }
 }
 
-/** Refuse anything that is not same-origin on this machine. */
-const guard = (request: IncomingMessage): void => {
-  const host = (request.headers.host ?? '').split(':')[0]
-  const local = host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === ''
-  if (!local) throw new HttpError(403, 'This API answers only on loopback')
+/**
+ * Whether a `Host` header names this machine or a host a deployment explicitly allowed.
+ *
+ * A missing Host is treated as local, as before. IPv6 addresses are bracketed by HTTP, so `[::1]:8787` must not be
+ * split at the first colon the way an IPv4 host is.
+ */
+export const hostAllowed = (value: string | undefined, allowedHosts: ReadonlySet<string>): boolean => {
+  const host = (value ?? '').trim().toLowerCase()
+  // HTTP/1.1 requires Host. Treating a missing one as local let an HTTP/1.0 client past the loopback check when the
+  // process was deliberately bound beyond loopback.
+  if (!host) return false
+  const name = host.startsWith('[') ? host.slice(0, host.indexOf(']') + 1) : host.split(':')[0]!
+  const local = name === '127.0.0.1' || name === 'localhost' || name === '::1' || name === '[::1]'
+  return local || allowedHosts.has(host) || allowedHosts.has(name)
+}
+
+/** Refuse anything that is not same-origin on this machine or on a configured proxy host. */
+const guard = (request: IncomingMessage, allowedHosts: ReadonlySet<string>): void => {
+  if (!hostAllowed(request.headers.host, allowedHosts)) throw new HttpError(403, 'This API answers only on loopback or an allowed host')
   const origin = request.headers.origin
   if (!origin) return
   let originHost: string
@@ -189,6 +204,14 @@ export function createApi(runtime: Runtime) {
         text: str(body.text, 'text', LIMITS.chatMessage),
         ...optionalStr(body.triggerId, 200) ? { triggerId: String(body.triggerId) } : {},
       })],
+      [/^\/api\/maintenance\/prune-receipts$/, () => {
+        const days = Number(body.days)
+        if (!Number.isInteger(days) || days < 1 || days > 3650) {
+          throw new HttpError(400, 'days must be an integer between 1 and 3650')
+        }
+        const before = new Date(Date.now() - days * 86_400_000).toISOString()
+        return { deleted: runtime.store.pruneReceipts(before), before }
+      }],
       [/^\/api\/settings\/([^/]+)$/, match => {
         const block = decodeURIComponent(match[1]!) as SettingsBlock
         const revision = Number(body.revision)
@@ -266,7 +289,7 @@ export function createApi(runtime: Runtime) {
     const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`)
     if (!url.pathname.startsWith('/api/')) return false
     try {
-      guard(request)
+      guard(request, runtime.allowedHosts)
       if (url.pathname === '/api/healthz') { json(response, 200, { ok: true }); return true }
       if (url.pathname === '/api/backup' && request.method === 'GET') {
         const directory = mkdtempSync(join(tmpdir(), 'superagent-backup-'))

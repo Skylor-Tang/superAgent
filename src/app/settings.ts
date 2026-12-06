@@ -8,7 +8,8 @@ import { DEFAULTS, policyEffects, policyVersion, validateBlock,
   type Settings as AppSettings, type SettingsBlock, type SettingsOrigin } from './policy.ts'
 import type { Store, SettingsVersion } from './store.ts'
 import { redactLlm, type LlmEndpoint, type LlmSettings } from './llm.ts'
-import { mergeSecrets, redactFields } from './secrets.ts'
+import { decryptFields, decryptValue, encryptFields, encryptValue, mergeSecrets, redactFields } from './secrets.ts'
+import type { FieldSpec } from './sources/kind.ts'
 import type { EngineForSettings } from '../core/engine.ts'
 import type { SourceRegistry } from './registry.ts'
 import type { HealthBoard } from './health.ts'
@@ -26,12 +27,14 @@ export class Settings {
   private readonly store: Store
   private readonly registry: SourceRegistry
   private readonly health: HealthBoard
+  private readonly secretKey?: string
   private engine?: EngineForSettings
 
-  constructor(store: Store, registry: SourceRegistry, health: HealthBoard) {
+  constructor(store: Store, registry: SourceRegistry, health: HealthBoard, secretKey?: string) {
     this.store = store
     this.registry = registry
     this.health = health
+    this.secretKey = secretKey
     for (const kind of registry.kindsList()) this.health.claim(`sync:${kind.id}`, 'a Source', `settings:${kind.id}`)
   }
 
@@ -49,10 +52,15 @@ export class Settings {
     for (const key of this.store.kvKeys('settings-block:source:')) {
       const id = key.slice('settings-block:source:'.length)
       const stored = read<AppSettings['sources'][string]>(`source:${id}`, { enabled: true, config: {} })
-      sources[id] = { enabled: stored.enabled ?? true, config: stored.config ?? {} }
+      const config = stored.config ?? {}
+      sources[id] = { enabled: stored.enabled ?? true, config: decryptFields(this.fieldsOf(id, config), config, this.secretKey) }
     }
     const paused = read<boolean>('pause', DEFAULTS.paused)
-    const llm = read<LlmSettings>('llm', DEFAULTS.llm)
+    const rawLlm = read<LlmSettings>('llm', DEFAULTS.llm)
+    const llm = {
+      judge: { ...rawLlm.judge, apiKey: decryptValue(rawLlm.judge.apiKey, this.secretKey) },
+      worker: { ...rawLlm.worker, apiKey: decryptValue(rawLlm.worker.apiKey, this.secretKey) },
+    }
     return { paused, sources, policy, eval: evalBlock, executor, llm }
   }
 
@@ -84,7 +92,7 @@ export class Settings {
     const recorded = block === 'llm' ? JSON.stringify(redactLlm(prepared as LlmSettings))
       : block.startsWith('source:') ? JSON.stringify(this.redactSource(block.slice('source:'.length), prepared))
         : JSON.stringify(prepared)
-    const next = this.store.settingsSave(block, recorded, new Date().toISOString(), origin, `${block} saved`, prepared)
+    const next = this.store.settingsSave(block, recorded, new Date().toISOString(), origin, `${block} saved`, this.encrypted(block, prepared))
     const settings = this.current()
     const afterVersion = policyVersion(settings)
     if (beforeVersion !== afterVersion && this.engine) {
@@ -94,6 +102,29 @@ export class Settings {
     }
     this.health.ok('settings', 'saved')
     return { revision: next, settings }
+  }
+
+  /** A Source kind's secret fields, by instance id or by the `kind` named in its config. */
+  private fieldsOf(id: string, config: Record<string, unknown>): readonly FieldSpec[] {
+    const named = typeof config.kind === 'string' ? config.kind : id
+    return this.registry.kind(id)?.fields ?? this.registry.kind(named)?.fields ?? []
+  }
+
+  /** The value actually written to SQLite: secret fields are encrypted when a key is configured. */
+  private encrypted(block: SettingsBlock, prepared: unknown): unknown {
+    if (block === 'llm') {
+      const llm = prepared as LlmSettings
+      return {
+        judge: { ...llm.judge, apiKey: encryptValue(llm.judge.apiKey, this.secretKey) },
+        worker: { ...llm.worker, apiKey: encryptValue(llm.worker.apiKey, this.secretKey) },
+      }
+    }
+    if (block.startsWith('source:')) {
+      const value = prepared as { config?: Record<string, unknown> }
+      const config = value.config ?? {}
+      return { ...value, config: encryptFields(this.fieldsOf(block.slice('source:'.length), config), config, this.secretKey) }
+    }
+    return prepared
   }
 
   /** A Source kind by instance id, even when an instance has a custom id rather than the kind's own. */
@@ -106,7 +137,7 @@ export class Settings {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value
     const block = value as { config?: Record<string, unknown> }
     const fields = this.sourceKind(id)?.fields ?? []
-    const stored = this.store.kvGetJson<{ config?: Record<string, unknown> }>(`settings-block:source:${id}`)?.config ?? {}
+    const stored = this.current().sources[id]?.config ?? {}
     return { ...block, config: mergeSecrets(fields, block.config ?? {}, stored) }
   }
 

@@ -26,7 +26,9 @@ const PATHS: Record<string, string> = {
   alert: 'M12 3l9 16H3zM12 9v5M12 17h.01',
   clock: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l3 2',
   link: 'M10 13a5 5 0 007 0l2-2a5 5 0 00-7-7l-1 1M14 11a5 5 0 00-7 0l-2 2a5 5 0 007 7l1-1',
+  copy: 'M9 9h11v11H9zM4 15H3V4h11v1',
   globe: 'M12 21a9 9 0 100-18 9 9 0 000 18zM3 12h18M12 3c2.4 2.6 3.6 5.6 3.6 9s-1.2 6.4-3.6 9m0-18c-2.4 2.6-3.6 5.6-3.6 9s1.2 6.4 3.6 9',
+  help: 'M12 21a9 9 0 100-18 9 9 0 000 18zM9.5 9a2.5 2.5 0 115 0c0 1.5-2.5 1.8-2.5 3.5M12 17h.01',
 }
 
 export function Icon({ name, size = 16, className }: { name: keyof typeof PATHS | string; size?: number; className?: string }) {
@@ -55,8 +57,14 @@ export function CardHead({ title, hint, right }: { title: ReactNode; hint?: Reac
   )
 }
 
-export function Empty({ title, hint }: { title: string; hint?: string }) {
-  return <div className="empty"><strong>{title}</strong>{hint}</div>
+export function Empty({ title, hint, action }: { title: string; hint?: string; action?: ReactNode }) {
+  return (
+    <div className="empty">
+      <strong>{title}</strong>
+      {hint}
+      {action ? <div className="empty-action">{action}</div> : null}
+    </div>
+  )
 }
 
 /** A failed read is recoverable in place: name the failure and offer the one action that helps. */
@@ -320,7 +328,8 @@ export function Metric({ k, v, f, tone, active, onClick }: {
   k: string; v: ReactNode; f?: ReactNode; tone?: 'attention' | 'problem'; active?: boolean; onClick?: () => void
 }) {
   return (
-    <button type="button" className={`metric ${tone ?? ''} ${active ? 'active' : ''}`} onClick={onClick}>
+    <button type="button" className={`metric ${tone ?? ''} ${active ? 'active' : ''}`}
+      aria-pressed={active} onClick={onClick}>
       <span className="k">{k}</span>
       <span className="v">{v}</span>
       {f ? <span className="f">{f}</span> : null}
@@ -438,6 +447,57 @@ export function Drawer({ open, title, sub, onClose, actions, children }: {
   )
 }
 
+/** A centered, modal explanation. Escape and a click outside close it; Tab stays inside while it is open. */
+export function Modal({ open, title, onClose, children }: {
+  open: boolean; title: string; onClose: () => void; children: ReactNode
+}) {
+  const { t } = useLocale()
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+    const focusables = (): HTMLElement[] => ref.current
+      ? Array.from(ref.current.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'))
+        .filter(item => !item.hasAttribute('disabled'))
+      : []
+    focusables()[0]?.focus()
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); closeRef.current(); return }
+      if (event.key !== 'Tab') return
+      const items = focusables()
+      if (!items.length) { event.preventDefault(); return }
+      const first = items[0]!
+      const last = items.at(-1)!
+      if (!ref.current?.contains(document.activeElement)) { event.preventDefault(); (event.shiftKey ? last : first).focus(); return }
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+    }
+    const onDown = (event: MouseEvent) => { if (ref.current && !ref.current.contains(event.target as Node)) closeRef.current() }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('mousedown', onDown)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('mousedown', onDown)
+      previous?.focus()
+    }
+  }, [open])
+  if (!open) return null
+  return (
+    <>
+      <div className="scrim" aria-hidden="true" />
+      <div className="dialog help-dialog" role="dialog" aria-modal="true" aria-label={title} ref={ref} tabIndex={-1}>
+        <h3>{title}</h3>
+        {children}
+        <div className="row" style={{ justifyContent: 'flex-end', marginTop: 14 }}>
+          <Btn onClick={onClose}>{t('common.close')}</Btn>
+        </div>
+      </div>
+    </>
+  )
+}
+
 /** A tiny bar list: a number whose meaning is the comparison, not the digit. */
 export function Bars({ rows }: { rows: { label: string; value: number; tone?: string }[] }) {
   const max = Math.max(1, ...rows.map(row => row.value))
@@ -468,4 +528,23 @@ export function Load({ active, max }: { active: number; max: number }) {
 /** Long message text, kept readable: paragraphs preserved, long tokens broken. */
 export function Prose({ children }: { children: string }) {
   return <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.6 }}>{children}</div>
+}
+
+/** Copy a value, with the old selection path as a fallback when the Clipboard API is unavailable (plain HTTP, older webviews). */
+export async function copyText(value: string): Promise<void> {
+  try {
+    if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(value); return }
+  } catch { /* fall through to the selection path */ }
+  const area = document.createElement('textarea')
+  area.value = value
+  area.setAttribute('readonly', '')
+  area.style.position = 'fixed'
+  area.style.opacity = '0'
+  document.body.append(area)
+  area.select()
+  try {
+    if (!document.execCommand('copy')) throw new Error('copy failed')
+  } finally {
+    area.remove()
+  }
 }

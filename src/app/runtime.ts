@@ -5,7 +5,7 @@
  * clock. Startup also resumes what a crash interrupted: a running Assignment is reported interrupted so it restarts with a
  * recovery note, rather than silently continuing as if nothing happened.
  */
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { Engine } from '../core/engine.ts'
 import { UserError } from '../core/errors.ts'
@@ -37,6 +37,13 @@ export interface RuntimeOptions {
   judge?: Judge
   /** Where the prompt files live; `<cwd>/prompts` unless SUPERAGENT_PROMPTS_DIR says otherwise. */
   promptsDir?: string
+  /** Encrypts stored model/source secrets; `SUPERAGENT_SECRET_KEY` unless a test pins one. */
+  secretKey?: string
+  /**
+   * Extra `Host` headers the API accepts besides loopback, for a reverse proxy or a tunnel. Empty by default: a panel on
+   * this machine stays reachable only by its own address unless a deployment explicitly widens it.
+   */
+  allowedHosts?: readonly string[]
   now?: () => string
 }
 
@@ -46,6 +53,8 @@ export class Runtime {
   readonly stateDir: string
   readonly store: Store
   readonly health = new HealthBoard()
+  /** Loopback always works; these are the extra `Host` values a proxy or tunnel may present. */
+  readonly allowedHosts: ReadonlySet<string>
   readonly effects: Effects
   readonly registry: SourceRegistry
   readonly settings: Settings
@@ -67,15 +76,19 @@ export class Runtime {
   constructor(options: RuntimeOptions) {
     this.stateDir = options.stateDir
     mkdirSync(options.stateDir, { recursive: true })
+    const configuredHosts = options.allowedHosts ?? (process.env.SUPERAGENT_ALLOWED_HOSTS ?? '').split(',')
+    this.allowedHosts = new Set(configuredHosts.map(value => value.trim().toLowerCase()).filter(Boolean))
     this.store = new Store(join(options.stateDir, 'superagent.sqlite'))
     this.health.claim('runtime', 'the pass scheduler', 'runtime')
+    this.health.claim('review', 'the review thread', 'runtime')
 
     let settingsRef: Settings | undefined
     this.registry = new SourceRegistry(this.store, this.health, () => settingsRef!.current())
     this.registry.register(forumSource)
     this.registry.register(hookSource)
     this.registry.register(githubSource)
-    this.settings = new Settings(this.store, this.registry, this.health)
+    this.settings = new Settings(this.store, this.registry, this.health,
+      options.secretKey ?? process.env.SUPERAGENT_SECRET_KEY)
     settingsRef = this.settings
     // Paused processing holds every durable effect: assessments, launches, deliveries and replies.
     this.effects = new Effects(this.store, this.health, () => this.settings.current().paused)
@@ -125,11 +138,22 @@ export class Runtime {
     this.recordPrompts()
   }
 
+  /** What the state directory costs and holds, for the health page rather than for a domain decision. */
+  storage() {
+    const file = join(this.stateDir, 'superagent.sqlite')
+    const bytes = (suffix = ''): number => {
+      try { return statSync(`${file}${suffix}`).size } catch { return 0 }
+    }
+    return { file, bytes: bytes(), walBytes: bytes('-wal'), shmBytes: bytes('-shm'), counts: this.store.storageCounts() }
+  }
+
   /** A Ticket's directory and short name, decided before its first Assignment. */
   private prepare(ticket: Ticket, outcome: { name?: string }): Ticket {
     const settings = this.settings.current()
     const root = settings.executor.directory || join(this.stateDir, 'work')
-    const name = outcome.name?.trim() || ticketName(ticket.title, ticket.id)
+    // The name may come from a model, so it is a slug, not a path: `..` cannot leave the work root and the Ticket's short
+    // id keeps two Tickets with the same title from sharing a directory.
+    const name = ticketName(outcome.name?.trim() || ticket.title, ticket.id)
     const directory = join(root, name)
     return {
       ...ticket,
@@ -160,8 +184,11 @@ export class Runtime {
       })
       this.engine.bindThread(ticket.id, { source: instance.id, id: forumThreadId(reviewRoom, topic) }, true,
         { label: `验收 · ${ticket.title}`, room: 'review', topic })
-    } catch {
+      this.health.ok('review', 'review thread opened')
+    } catch (error) {
       // A review thread is a convenience, not a rule: without it the Ticket simply ends when its worker reports ready.
+      // It is still a failure worth showing, because the person expecting a review topic otherwise has no clue why.
+      this.health.fail('review', error instanceof Error ? error.message : String(error))
     }
   }
 

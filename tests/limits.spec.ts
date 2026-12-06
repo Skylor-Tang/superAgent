@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { Runtime } from '../src/app/runtime.ts'
 import { heuristicJudge } from '../src/app/assessor.ts'
 import { LIMITS } from '../src/app/limits.ts'
+import { validateBlock } from '../src/app/policy.ts'
 import { Router } from '../src/app/router.ts'
 import type { Store } from '../src/app/store.ts'
 import { createViews } from '../src/app/views.ts'
@@ -40,6 +41,14 @@ const withRuntime = async (run: (runtime: Runtime) => Promise<void>): Promise<vo
     rmSync(stateDir, { recursive: true, force: true })
   }
 }
+
+test('an absolute executor directory follows this platform, not a leading slash', () => {
+  const directory = join(tmpdir(), 'superagent-work')
+  const result = validateBlock('executor', { maxWorkers: 1, directory, prepare: '', workerCommand: '' })
+  assert.equal(result.ok, true, result.errors.join('; '))
+  const relativeResult = validateBlock('executor', { maxWorkers: 1, directory: 'work', prepare: '', workerCommand: '' })
+  assert.equal(relativeResult.ok, false, 'a relative directory is still refused')
+})
 
 test('an acknowledgement longer than the word cap is cut, and a short one is left alone', () => {
   const h = harness()

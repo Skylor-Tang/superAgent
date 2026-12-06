@@ -63,6 +63,26 @@ const drainUntil = async (effects: Effects, done: () => boolean, label: string, 
   throw new Error(`Timed out waiting for ${label}`)
 }
 
+test('old settled receipts are pruned, while pending and recent receipts stay', async () => {
+  await harness(() => 'sent', async ({ store }) => {
+    const add = (id: string, status: 'pending' | 'sent' | 'dropped', at: string): void => {
+      store.receiptAdd({
+        id, status, attempts: 0, failures: 0, due: null, channel: CHANNEL, text: id, kind: 'reply', ticketId: TICKET, at,
+      })
+    }
+    add('old-sent', 'sent', '2020-01-01T00:00:00.000Z')
+    add('old-dropped', 'dropped', '2020-01-01T00:00:00.000Z')
+    add('fresh-sent', 'sent', '2030-01-01T00:00:00.000Z')
+    add('old-pending', 'pending', '2020-01-01T00:00:00.000Z')
+
+    assert.equal(store.pruneReceipts('2025-01-01T00:00:00.000Z'), 2)
+    assert.equal(store.receipt('old-sent'), undefined)
+    assert.equal(store.receipt('old-dropped'), undefined)
+    assert.ok(store.receipt('fresh-sent'), 'a recent settled receipt is kept')
+    assert.ok(store.receipt('old-pending'), 'a pending message is a promise and is never pruned')
+  })
+})
+
 test('only an earlier message holds a later one back', async () => {
   await harness(() => 'sent', async ({ store }) => {
     const add = (id: string): void => {

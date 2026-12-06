@@ -5,6 +5,7 @@
  * Sources; that a person has accounts on several Sources is prompt text, not a domain fact.
  */
 import { createHash } from 'node:crypto'
+import { isAbsolute } from 'node:path'
 import { ADMISSION_DEFAULTS, ADMISSION_OPTIONS, type Admission, type AdmissionCell, type AdmissionRow } from './admission.ts'
 import { LIMITS } from './limits.ts'
 import { EMPTY_LLM, type LlmEndpoint, type LlmSettings } from './llm.ts'
@@ -148,7 +149,9 @@ export function validateBlock(block: SettingsBlock, value: unknown): ValidationR
       || workers < LIMITS.maxWorkers.min || workers > LIMITS.maxWorkers.max) {
       fail(`executor.maxWorkers must be an integer between ${LIMITS.maxWorkers.min} and ${LIMITS.maxWorkers.max}`)
     }
-    if (typeof value.directory !== 'string' || (value.directory !== '' && !value.directory.startsWith('/'))) {
+    // `isAbsolute` is the platform's own rule: `C:\work` on Windows, `/srv/work` on POSIX. A leading slash is not a
+    // portable test and silently made every custom directory unsettable on Windows.
+    if (typeof value.directory !== 'string' || (value.directory !== '' && !isAbsolute(value.directory))) {
       fail('executor.directory must be an absolute path, or empty for <stateDir>/work')
     }
     for (const field of ['prepare', 'workerCommand'] as const) {

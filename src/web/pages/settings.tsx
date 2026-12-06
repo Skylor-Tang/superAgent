@@ -8,7 +8,7 @@ import { api, useQuery } from '../api.ts'
 import type { PageProps } from '../page.ts'
 import { useLocale } from '../locale.tsx'
 import { useDirtyDraft } from '../dirty.ts'
-import { Btn, Card, CardHead, Chip, Empty, Icon, LoadError, Segmented, useDomain, ago, fullTime } from '../ui.tsx'
+import { Btn, Card, CardHead, Chip, Confirm, Empty, Icon, LoadError, Segmented, useDomain, ago, fullTime } from '../ui.tsx'
 import type { FieldSpec, LlmEndpointView, SecretView, SettingsView } from '../types.ts'
 import type { MessageKey } from '../locales/zh.ts'
 
@@ -83,8 +83,8 @@ export function SettingsPage({ notify, state, param, go }: PageProps) {
               <div hidden={group !== 'executor'}><ExecutorForm data={data} notify={notify} reload={view.reload} /></div>
               <div hidden={group !== 'llm'}><LlmForm data={data} notify={notify} reload={view.reload} /></div>
               <div hidden={group !== 'sources'}><SourcesForm data={data} notify={notify} reload={view.reload} focus={sourceFocus} /></div>
-              <div hidden={group !== 'history'}><History /></div>
-              <div hidden={group !== 'health'}><HealthPanel state={state} go={go} /></div>
+              <div hidden={group !== 'history'}><History notify={notify} reload={view.reload} /></div>
+              <div hidden={group !== 'health'}><HealthPanel state={state} go={go} storage={data.storage} /></div>
             </>
           ) : null}
         </div>
@@ -660,11 +660,19 @@ function LlmForm({ data, notify, reload }: { data: SettingsView; notify: (text: 
   )
 }
 
-function HealthPanel({ state, go }: { state: PageProps['state']; go: PageProps['go'] }) {
+/** A byte count a person can read at a glance; the exact path is still available below it. */
+const bytesLabel = (value: number): string => value >= 1024 * 1024
+  ? `${(value / 1024 / 1024).toFixed(1)} MB`
+  : `${Math.max(0, Math.round(value / 1024))} KB`
+
+function HealthPanel({ state, go, storage }: {
+  state: PageProps['state']; go: PageProps['go']; storage: SettingsView['storage']
+}) {
   const { t } = useLocale()
   const health = useQuery(() => api.health(), [], 4_000)
   const rows = health.data ?? []
   return (
+    <>
     <Card>
       <CardHead title={t('st.group.health')} hint={t('st.group.health.hint')} right={
         <Btn size="sm" variant="ghost" onClick={health.reload}>{t('st.health.refresh')}</Btn>
@@ -708,13 +716,53 @@ function HealthPanel({ state, go }: { state: PageProps['state']; go: PageProps['
         )}
       </div>
     </Card>
+    <Card>
+      <CardHead title={t('st.storage.title')} hint={t('st.storage.hint')} />
+      <div className="card-body stack">
+        <div className="stat-row">
+          <div><div className="faint" style={{ fontSize: 10.5 }}>{t('st.storage.db')}</div><div className="num" style={{ fontSize: 20, fontWeight: 600 }}>{bytesLabel(storage.bytes)}</div></div>
+          <div><div className="faint" style={{ fontSize: 10.5 }}>{t('st.storage.wal')}</div><div className="num" style={{ fontSize: 20, fontWeight: 600 }}>{bytesLabel(storage.walBytes)}</div></div>
+          <div><div className="faint" style={{ fontSize: 10.5 }}>{t('st.storage.shm')}</div><div className="num" style={{ fontSize: 20, fontWeight: 600 }}>{bytesLabel(storage.shmBytes)}</div></div>
+        </div>
+        <div className="grid cols-3">
+          {([
+            ['triggers', 'st.storage.triggers'], ['threads', 'st.storage.threads'], ['tickets', 'st.storage.tickets'],
+            ['decisions', 'st.storage.decisions'], ['events', 'st.storage.events'], ['receipts', 'st.storage.receipts'],
+          ] as const).map(([key, label]) => (
+            <div key={key} className="row spread" style={{ fontSize: 11.5 }}>
+              <span className="muted">{t(label)}</span><b className="num">{storage.counts[key]}</b>
+            </div>
+          ))}
+        </div>
+        <div className="faint mono truncate" style={{ fontSize: 10.5 }} title={storage.file}>{storage.file}</div>
+      </div>
+    </Card>
+    </>
   )
 }
 
-function History() {
+function History({ notify, reload }: { notify: (text: string, error?: boolean) => void; reload: () => void }) {
   const { t } = useLocale()
   const history = useQuery(() => api.history(), [], 0)
+  const [days, setDays] = useState('30')
+  const [confirmPrune, setConfirmPrune] = useState(false)
+  const [pruning, setPruning] = useState(false)
+  const prune = async () => {
+    setConfirmPrune(false)
+    setPruning(true)
+    try {
+      const result = await api.pruneReceipts(Number(days))
+      notify(t('st.prune.done', { count: result.deleted }))
+      history.reload()
+      reload()
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('st.prune.failed'), true)
+    } finally {
+      setPruning(false)
+    }
+  }
   return (
+    <>
     <Card>
       <CardHead title={t('st.group.history')} hint={t('st.history.hint')} />
       <div className="card-body row spread">
@@ -723,6 +771,17 @@ function History() {
           <div className="muted" style={{ fontSize: 11.5, maxWidth: 520 }}>{t('st.backup.hint')}</div>
         </div>
         <a className="btn sm" href="/api/backup" download>{t('st.backup.download')}</a>
+      </div>
+      <div className="card-body row spread" style={{ borderTop: '1px solid var(--line)' }}>
+        <div>
+          <div style={{ fontWeight: 500 }}>{t('st.prune.title')}</div>
+          <div className="muted" style={{ fontSize: 11.5, maxWidth: 520 }}>{t('st.prune.hint')}</div>
+        </div>
+        <div className="row" style={{ gap: 6 }}>
+          <input type="number" min={1} max={3650} value={days} onChange={event => setDays(event.target.value)}
+            aria-label={t('st.prune.days')} style={{ width: 76 }} />
+          <Btn size="sm" variant="danger" disabled={pruning} onClick={() => setConfirmPrune(true)}>{t('st.prune.action')}</Btn>
+        </div>
       </div>
       <div className="card-body" style={{ borderTop: '1px solid var(--line)' }}>
         {!history.data?.length ? <Empty title={t('st.history.empty')} /> : (
@@ -739,6 +798,16 @@ function History() {
         )}
       </div>
     </Card>
+    <Confirm
+      open={confirmPrune}
+      danger
+      title={t('st.prune.confirm.title')}
+      body={t('st.prune.confirm.body', { days })}
+      confirmLabel={t('st.prune.confirm')}
+      onCancel={() => setConfirmPrune(false)}
+      onConfirm={() => void prune()}
+    />
+    </>
   )
 }
 

@@ -11,6 +11,7 @@
 import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
+import { killTree } from './process.ts'
 
 /** One tool the model asked for: its id, its name, and its arguments as the JSON string the model produced. */
 export interface ToolCall { id: string; name: string; arguments: string }
@@ -133,8 +134,9 @@ export const rootedTools = (root: string, shellTimeoutMs = SHELL_TIMEOUT_MS): Wo
     },
     listDir: path => readdirSync(at(path), { withFileTypes: true })
       .map(entry => entry.isDirectory() ? `${entry.name}/` : entry.name).sort(),
-    shell: command => new Promise((done, fail) => {
-      const child = spawn('sh', ['-c', command], { cwd: root })
+    shell: command => {
+      const { promise, resolve, reject } = Promise.withResolvers<{ code: number; stdout: string; stderr: string }>()
+      const child = spawn('sh', ['-c', command], { cwd: root, detached: process.platform !== 'win32' })
       let stdout = ''
       let stderr = ''
       let settled = false
@@ -146,14 +148,16 @@ export const rootedTools = (root: string, shellTimeoutMs = SHELL_TIMEOUT_MS): Wo
       }
       const timer = setTimeout(() => {
         if (!finish()) return
-        child.kill('SIGKILL')
-        fail(new Error(`shell command timed out after ${shellTimeoutMs}ms`))
+        // Wait for the tree to die: a surviving child keeps the directory locked on Windows, and the caller is about to
+        // clean that directory up.
+        void killTree(child).finally(() => reject(new Error(`shell command timed out after ${shellTimeoutMs}ms`)))
       }, shellTimeoutMs)
       child.stdout?.on('data', (chunk: { toString(): string }) => { stdout += String(chunk) })
       child.stderr?.on('data', (chunk: { toString(): string }) => { stderr += String(chunk) })
-      child.on('error', error => { if (finish()) fail(error) })
-      child.on('close', code => { if (finish()) done({ code: code ?? 0, stdout: cut(stdout), stderr: cut(stderr) }) })
-    }),
+      child.on('error', error => { if (finish()) reject(error) })
+      child.on('close', code => { if (finish()) resolve({ code: code ?? 0, stdout: cut(stdout), stderr: cut(stderr) }) })
+      return promise
+    },
   }
 }
 

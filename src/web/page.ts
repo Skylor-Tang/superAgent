@@ -10,7 +10,9 @@ export interface PageProps {
   reload: () => void
   /** A quiet, short confirmation at the bottom of the screen. */
   notify: (text: string, error?: boolean) => void
-  go: (page: PageId, param?: string) => void
+  go: (page: PageId, param?: string, query?: URLSearchParams) => void
   /** The route's second segment, such as a thread key or a ticket id. */
   param?: string
+  /** The hash's query, for a page that can open a specific room, topic or filter. */
+  query?: URLSearchParams
 }

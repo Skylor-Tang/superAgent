@@ -1,15 +1,19 @@
 /** 触发：线程里的事件、去向与订阅。这是「这条消息最后去哪了」的地方。 */
 import { useEffect, useState } from 'react'
-import { api, useQuery } from '../api.ts'
+import { api, useQuery, useStoredChoice } from '../api.ts'
 import type { PageProps } from '../page.ts'
-import { ago, Btn, Card, CardHead, Chip, Confirm, Dot, Empty, Icon, LoadError, Segmented, clockTime, fullTime, useDomain } from '../ui.tsx'
+import { ago, Btn, Card, CardHead, Chip, Confirm, Dot, Empty, Icon, LoadError, Segmented, clockTime, copyText, fullTime, useDomain } from '../ui.tsx'
 import { useLocale } from '../locale.tsx'
 import type { TriggerRow } from '../types.ts'
 
-export function TriggerPage({ param, go, notify }: PageProps) {
+const FILTERS = ['new', 'subscribed', 'evaluating', 'all'] as const
+type Filter = (typeof FILTERS)[number]
+
+export function TriggerPage({ param, go, notify, query }: PageProps) {
   const { t } = useLocale()
   const domain = useDomain()
-  const [filter, setFilter] = useState<'new' | 'subscribed' | 'evaluating' | 'all'>('new')
+  const queryFilter = FILTERS.find(value => value === query?.get('filter'))
+  const [filter, setFilter] = useStoredChoice<Filter>('superagent.trigger.filter', 'new', FILTERS, queryFilter)
   const [limit, setLimit] = useState(100)
   const threads = useQuery(() => api.threads(filter, limit), [filter, limit], 4_000)
   useEffect(() => { setLimit(100) }, [filter])
@@ -25,6 +29,17 @@ export function TriggerPage({ param, go, notify }: PageProps) {
   useEffect(() => {
     if (!selected && threads.data?.items[0]) setSelected(threads.data.items[0].key)
   }, [threads.data, selected])
+
+  const copy = async (value: string) => {
+    try { await copyText(value); notify(t('common.copied')) } catch { notify(t('common.copyFailed'), true) }
+  }
+
+  const chooseFilter = (value: Filter) => {
+    setFilter(value)
+    const next = new URLSearchParams(query ?? undefined)
+    next.set('filter', value)
+    go('trigger', selected, next)
+  }
 
   const detail = useQuery(
     () => selected ? api.thread(selected) : Promise.resolve(undefined), [selected], 3_000)
@@ -61,16 +76,17 @@ export function TriggerPage({ param, go, notify }: PageProps) {
               { value: 'evaluating', label: t('tg.filter.evaluating') },
               { value: 'all', label: t('tg.filter.all') },
             ]}
-            onChange={setFilter}
+            onChange={chooseFilter}
           />
         </div>
         <div className="card-body tight" style={{ maxHeight: '62vh', overflow: 'auto' }}>
-          {threads.error ? <LoadError message={threads.error} onRetry={threads.reload} /> : !threads.data?.items.length ? <Empty title={t('tg.empty.threads')} hint={t('tg.empty.threads.hint')} /> : null}
+          {threads.error ? <LoadError message={threads.error} onRetry={threads.reload} /> : !threads.data?.items.length ? <Empty title={t('tg.empty.threads')} hint={t('tg.empty.threads.hint')}
+            action={<Btn size="sm" onClick={() => go('source')}>{t('ov.start.sources')}</Btn>} /> : null}
           <div className="list">
             {threads.data?.items.map(thread => (
               <button key={thread.key} className={`list-row ${selected === thread.key ? 'selected' : ''}`} onClick={() => {
                 setSelected(thread.key)
-                window.location.hash = `#/trigger/${encodeURIComponent(thread.key)}`
+                window.location.hash = `#/trigger/${encodeURIComponent(thread.key)}?filter=${filter}`
                 if (window.matchMedia('(max-width: 860px)').matches) window.setTimeout(() => document.getElementById('thread-detail')?.scrollIntoView({ block: 'start' }), 0)
               }}>
                 <span style={{ paddingTop: 5 }}>
@@ -102,7 +118,13 @@ export function TriggerPage({ param, go, notify }: PageProps) {
           <>
             <CardHead
               title={detail.data.label}
-              hint={<span className="mono">{detail.data.key}</span>}
+              hint={
+                <span className="row" style={{ gap: 6 }}>
+                  <span className="mono">{detail.data.key}</span>
+                  <Btn size="sm" variant="ghost" onClick={() => void copy(detail.data!.key)}
+                    title={t('common.copy')} ariaLabel={t('common.copy')}><Icon name="copy" size={12} /></Btn>
+                </span>
+              }
               right={
                 <span className="row" style={{ gap: 6 }}>
                   {detail.data.evaluating ? <Chip tone="amber">{t('tg.evaluating', { strength: detail.data.evaluating.strength })}</Chip> : null}
@@ -166,6 +188,8 @@ export function TriggerPage({ param, go, notify }: PageProps) {
                             {' · '}{domain.strengthLabel(decision.strength)}
                             {' · '}{domain.reasonText(decision)}
                             {decision.rules.length ? <> {' · '}{t('tg.matched', { rules: decision.rules.join(t('list.separator')) })}</> : null}
+                            <button className="chip line" style={{ border: 0, marginLeft: 6, cursor: 'pointer' }}
+                              onClick={() => go('eval', decision.id)}>{t('common.viewDecision')}</button>
                             {decision.ticketId ? (
                               <button className="chip teal" style={{ border: 0, marginLeft: 6, cursor: 'pointer' }}
                                 onClick={() => go('execution', decision.ticketId!)}>{t('tg.ticket', { id: decision.ticketId.slice(0, 8) })}</button>

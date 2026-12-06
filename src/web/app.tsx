@@ -4,10 +4,10 @@
  * Six destinations, in the order a supervisor asks the questions: what needs me, where did it come from, what was
  * decided, what is it doing, how is it configured.
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, useQuery, useToast } from './api.ts'
 import type { State } from './types.ts'
-import { Btn, Confirm, Icon, ago } from './ui.tsx'
+import { Btn, Confirm, Icon, Modal, ago, copyText } from './ui.tsx'
 import { useLocale, LANGUAGE_NAME } from './locale.tsx'
 import type { MessageKey } from './locales/zh.ts'
 import { EvaluationPage, ExecutionPage, OverviewPage, SettingsPage, SourcePage, TriggerPage } from './pages/index.ts'
@@ -23,20 +23,56 @@ const PAGES = [
   { id: 'settings', glyph: 'settings', label: 'nav.settings', lede: 'nav.settings.lede' },
 ] as const satisfies readonly { id: PageId; glyph: string; label: MessageKey; lede: MessageKey }[]
 
-const readRoute = (): { page: PageId; param?: string } => {
+/** Wrap the parts of a search result that match the query, so scanning a long list starts at the hit. */
+function Highlight({ text, needle }: { text: string; needle: string }) {
+  const query = needle.trim()
+  if (!query) return <>{text}</>
+  const haystack = text.toLowerCase()
+  const target = query.toLowerCase()
+  const parts: ReactNode[] = []
+  let from = 0
+  while (from < text.length) {
+    const at = haystack.indexOf(target, from)
+    if (at < 0) { parts.push(text.slice(from)); break }
+    if (at > from) parts.push(text.slice(from, at))
+    parts.push(<mark key={`${at}-${from}`}>{text.slice(at, at + query.length)}</mark>)
+    from = at + query.length
+  }
+  return <>{parts}</>
+}
+
+const RECENT_KEY = 'superagent.recentSearches'
+
+/** The last few queries this browser ran, newest first. A corrupt value is ignored rather than breaking search. */
+const readRecentSearches = (): string[] => {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(RECENT_KEY) ?? '[]') as unknown
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string').slice(0, 5) : []
+  } catch {
+    return []
+  }
+}
+
+interface Route { page: PageId; param?: string; query: URLSearchParams }
+
+const readRoute = (): Route => {
   const raw = window.location.hash.replace(/^#\/?/, '')
-  const [page, ...rest] = raw.split('/')
+  const [pathPart = '', queryPart = ''] = raw.split('?')
+  const [page, ...rest] = pathPart.split('/')
   const known = PAGES.find(item => item.id === page)?.id ?? 'overview'
   let param: string | undefined
   try { param = rest.length ? decodeURIComponent(rest.join('/')) : undefined } catch { param = undefined }
-  return { page: known, ...param ? { param } : {} }
+  return { page: known, query: new URLSearchParams(queryPart), ...param ? { param } : {} }
 }
 
 export function App() {
   const { t, lang, setLang } = useLocale()
   const [route, setRoute] = useState(readRoute)
   const [query, setQuery] = useState('')
-  const [pendingRoute, setPendingRoute] = useState<{ page: PageId; param?: string }>()
+  const [searchFocus, setSearchFocus] = useState(false)
+  const [recent, setRecent] = useState<string[]>(readRecentSearches)
+  const [help, setHelp] = useState(false)
+  const [pendingRoute, setPendingRoute] = useState<{ page: PageId; param?: string; query?: URLSearchParams }>()
   const lastHash = useRef(window.location.hash)
   const allowHash = useRef(false)
   const { toast, show } = useToast()
@@ -49,8 +85,15 @@ export function App() {
     const onShortcut = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
       const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable
-      if (event.key === '/' && !typing) {
+      if (document.querySelector('.dialog')) return
+      if (event.key === '?' && !typing) {
         event.preventDefault()
+        setHelp(true)
+        return
+      }
+      if ((event.key === '/' && !typing) || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k')) {
+        event.preventDefault()
+        setSearchFocus(true)
         searchBox.current?.querySelector<HTMLInputElement>('input')?.focus()
       }
       if (event.key === 'Escape' && !typing && query) setQuery('')
@@ -80,23 +123,46 @@ export function App() {
 
   useEffect(() => {
     const onClick = (event: MouseEvent) => {
-      if (searchBox.current && !searchBox.current.contains(event.target as Node)) setQuery('')
+      if (searchBox.current && !searchBox.current.contains(event.target as Node)) {
+        setQuery('')
+        setSearchFocus(false)
+      }
     }
     window.addEventListener('mousedown', onClick)
     return () => window.removeEventListener('mousedown', onClick)
   }, [])
 
-  const navigate = (page: PageId, param?: string) => {
-    const next = `#/${page}${param ? `/${encodeURIComponent(param)}` : ''}`
+  const navigate = (page: PageId, param?: string, search?: URLSearchParams) => {
+    const qs = search && [...search.keys()].length ? `?${search.toString()}` : ''
+    const next = `#/${page}${param ? `/${encodeURIComponent(param)}` : ''}${qs}`
     setQuery('')
+    setSearchFocus(false)
     if (next === window.location.hash) return
     allowHash.current = true
     window.location.hash = next
   }
 
-  const go = (page: PageId, param?: string) => {
-    if (hasDirtyDraft()) { setPendingRoute({ page, ...param ? { param } : {} }); return }
-    navigate(page, param)
+  const go = (page: PageId, param?: string, search?: URLSearchParams) => {
+    if (hasDirtyDraft()) { setPendingRoute({ page, ...param ? { param } : {}, ...search ? { query: search } : {} }); return }
+    navigate(page, param, search)
+  }
+
+  const rememberSearch = (value: string) => {
+    const text = value.trim()
+    if (!text) return
+    const next = [text, ...recent.filter(item => item !== text)].slice(0, 5)
+    setRecent(next)
+    try { window.localStorage.setItem(RECENT_KEY, JSON.stringify(next)) } catch { /* private mode still works in memory */ }
+  }
+
+  const searchGo = (page: PageId, param: string) => {
+    rememberSearch(query)
+    go(page, param)
+  }
+
+  const clearRecent = () => {
+    setRecent([])
+    try { window.localStorage.removeItem(RECENT_KEY) } catch { /* private mode still works in memory */ }
   }
 
   const togglePause = async () => {
@@ -111,6 +177,17 @@ export function App() {
     }
   }
 
+  const copyLink = async () => {
+    try { await copyText(window.location.href); show(t('common.copied')) }
+    catch { show(t('common.copyFailed'), true) }
+  }
+
+  // A page change is a new document context for a screen reader; keep the focus on it rather than on the nav button.
+  useEffect(() => {
+    document.getElementById('main-content')?.focus()
+  }, [route.page])
+
+  const searchOpen = (searchFocus && !query.trim()) || (query.trim().length >= 2 && !!search.data)
   const page = PAGES.find(item => item.id === route.page)!
   const problems = state.data?.problems ?? 0
   const needsPerson = counts.data?.needsPerson.length ?? 0
@@ -136,7 +213,10 @@ export function App() {
     settings: problems || undefined,
   }), [needsPerson, counts.data, problems])
 
-  const shared: PageProps = { state: state.data, reload: counts.reload, notify: show, go, ...route.param ? { param: route.param } : {} }
+  const shared: PageProps = {
+    state: state.data, reload: counts.reload, notify: show, go, query: route.query,
+    ...route.param ? { param: route.param } : {},
+  }
 
   return (
     <>
@@ -173,6 +253,11 @@ export function App() {
             <Icon name="globe" size={14} className="nav-glyph" />
             <span className="nav-label">{LANGUAGE_NAME[lang === 'zh' ? 'en' : 'zh']}</span>
           </button>
+          <button type="button" className="nav-item" title={t('help.shortcut')} aria-label={t('help.shortcut')}
+            onClick={() => setHelp(true)}>
+            <Icon name="help" size={14} className="nav-glyph" />
+            <span className="nav-label">{t('help.shortcut')}</span>
+          </button>
         </div>
       </aside>
 
@@ -187,13 +272,16 @@ export function App() {
             <input
               value={query}
               onChange={event => setQuery(event.target.value)}
+              onFocus={() => setSearchFocus(true)}
               type="search"
               placeholder={t('search.placeholder')}
               aria-label={t('search.aria')}
-              aria-expanded={query.trim().length >= 2 && !!search.data}
+              aria-keyshortcuts="/ Control+K Meta+K"
+              title={t('search.shortcut')}
+              aria-expanded={searchOpen}
               aria-controls="search-results"
               onKeyDown={event => {
-                if (event.key === 'Escape') { setQuery(''); return }
+                if (event.key === 'Escape') { setQuery(''); setSearchFocus(false); return }
                 if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                   const buttons = Array.from(searchBox.current?.querySelectorAll<HTMLButtonElement>('.search-pop button') ?? [])
                   if (!buttons.length) return
@@ -206,16 +294,19 @@ export function App() {
                   return
                 }
                 if (event.key !== 'Enter') return
-                if (search.data?.tickets[0]) go('execution', search.data.tickets[0].id)
-                else if (search.data?.threads[0]) go('trigger', search.data.threads[0].key)
-                else if (search.data?.triggers[0]) go('trigger', search.data.triggers[0].threadKey)
+                if (search.data?.tickets[0]) searchGo('execution', search.data.tickets[0].id)
+                else if (search.data?.decisions[0]) searchGo('eval', search.data.decisions[0].id)
+                else if (search.data?.threads[0]) searchGo('trigger', search.data.threads[0].key)
+                else if (search.data?.triggers[0]) searchGo('trigger', search.data.triggers[0].threadKey)
               }}
             />
-            {query.trim().length >= 2 && search.data ? (
+            {query ? null : <kbd className="search-key" aria-hidden="true">/</kbd>}
+            {searchOpen ? (
               <div className="search-pop" id="search-results" role="region" aria-label={t('search.aria')}
                 onKeyDown={event => {
                   if (event.key === 'Escape') {
                     setQuery('')
+                    setSearchFocus(false)
                     searchBox.current?.querySelector<HTMLInputElement>('input')?.focus()
                     return
                   }
@@ -229,23 +320,57 @@ export function App() {
                     : (current < 0 ? buttons.length - 1 : Math.max(0, current - 1))
                   buttons[next]?.focus()
                 }}>
+                {!query.trim() ? (
+                  <>
+                    <div className="search-recent-head">
+                      <h4>{t('search.recent')}</h4>
+                      {recent.length ? (
+                        <button type="button" className="search-clear" onClick={clearRecent}>{t('search.recent.clear')}</button>
+                      ) : null}
+                    </div>
+                    {recent.length ? recent.map(item => (
+                      <button type="button" key={item} onClick={() => setQuery(item)}>
+                        <div className="truncate">{item}</div>
+                      </button>
+                    )) : <div className="empty">{t('search.recent.empty')}</div>}
+                  </>
+                ) : search.data ? (
+                  <>
                 {search.data.tickets.length ? (
                   <>
                     <h4>{t('search.tickets')}</h4>
                     {search.data.tickets.map(ticket => (
-                      <button type="button" key={ticket.id} onClick={() => go('execution', ticket.id)}>
-                        <div>{ticket.title}</div>
+                      <button type="button" key={ticket.id} onClick={() => searchGo('execution', ticket.id)}>
+                        <div><Highlight text={ticket.title} needle={query} /></div>
                         <div className="sub mono">{ticket.id.slice(0, 10)} · {ago(ticket.updatedAt, t)}</div>
                       </button>
                     ))}
+                  </>
+                ) : null}
+                {search.data.decisions.length ? (
+                  <>
+                    <h4>{t('search.decisions')}</h4>
+                    {search.data.decisions.map(decision => {
+                      const needle = query.trim().toLowerCase()
+                      const context = decision.audit?.intentEvidence?.toLowerCase().includes(needle)
+                        ? decision.audit.intentEvidence
+                        : decision.audit?.ruleAssessments?.find(rule => rule.reason.toLowerCase().includes(needle))?.reason
+                      return (
+                        <button type="button" key={decision.id} onClick={() => searchGo('eval', decision.id)}>
+                          <div className="truncate"><Highlight text={decision.reason} needle={query} /></div>
+                          {context ? <div className="sub truncate"><Highlight text={context} needle={query} /></div> : null}
+                          <div className="sub mono">{decision.threadLabel} · {decision.reasonCodes.join(', ')}</div>
+                        </button>
+                      )
+                    })}
                   </>
                 ) : null}
                 {search.data.threads.length ? (
                   <>
                     <h4>{t('search.threads')}</h4>
                     {search.data.threads.map(thread => (
-                      <button type="button" key={thread.key} onClick={() => go('trigger', thread.key)}>
-                        <div>{thread.label}</div>
+                      <button type="button" key={thread.key} onClick={() => searchGo('trigger', thread.key)}>
+                        <div><Highlight text={thread.label} needle={query} /></div>
                         <div className="sub mono">{thread.key}</div>
                       </button>
                     ))}
@@ -255,18 +380,25 @@ export function App() {
                   <>
                     <h4>{t('search.triggers')}</h4>
                     {search.data.triggers.map(trigger => (
-                      <button type="button" key={trigger.id} onClick={() => go('trigger', trigger.threadKey)}>
-                        <div className="truncate">{trigger.text}</div>
+                      <button type="button" key={trigger.id} onClick={() => searchGo('trigger', trigger.threadKey)}>
+                        <div className="truncate"><Highlight text={trigger.text} needle={query} /></div>
                         <div className="sub">{trigger.actor} · {ago(trigger.at, t)}</div>
                       </button>
                     ))}
                   </>
                 ) : null}
-                {!search.data.tickets.length && !search.data.threads.length && !search.data.triggers.length
+                {!search.data.tickets.length && !search.data.threads.length && !search.data.triggers.length && !search.data.decisions.length
                   ? <div className="empty">{t('search.empty')}</div> : null}
+                  </>
+                ) : null}
               </div>
             ) : null}
           </div>
+          <button type="button" className="pill quiet clickable copy-link" title={t('app.copyLink')} aria-label={t('app.copyLink')}
+            onClick={() => void copyLink()}>
+            <Icon name="copy" size={12} />
+            <span className="copy-label">{t('app.copyLink')}</span>
+          </button>
 
           {state.data ? (
             <>
@@ -321,8 +453,17 @@ export function App() {
         body={t('unsaved.body')}
         confirmLabel={t('unsaved.confirm')}
         onCancel={() => setPendingRoute(undefined)}
-        onConfirm={() => { const next = pendingRoute; setPendingRoute(undefined); if (next) navigate(next.page, next.param) }}
+        onConfirm={() => { const next = pendingRoute; setPendingRoute(undefined); if (next) navigate(next.page, next.param, next.query) }}
       />
+      <Modal open={help} title={t('help.title')} onClose={() => setHelp(false)}>
+        <dl className="shortcuts">
+          <div className="shortcut"><dt><kbd>/</kbd><kbd>Ctrl/⌘ K</kbd></dt><dd>{t('help.search')}</dd></div>
+          <div className="shortcut"><dt><kbd>J</kbd><kbd>K</kbd></dt><dd>{t('help.move')}</dd></div>
+          <div className="shortcut"><dt><kbd>Enter</kbd></dt><dd>{t('help.open')}</dd></div>
+          <div className="shortcut"><dt><kbd>Esc</kbd></dt><dd>{t('help.close')}</dd></div>
+          <div className="shortcut"><dt><kbd>?</kbd></dt><dd>{t('help.help')}</dd></div>
+        </dl>
+      </Modal>
       </div>
     </>
   )

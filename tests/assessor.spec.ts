@@ -9,7 +9,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { createServer } from 'node:http'
 import { Runtime } from '../src/app/runtime.ts'
 import { llmJudge, type Judge } from '../src/app/assessor.ts'
@@ -71,6 +71,27 @@ const ask = async (runtime: Runtime): Promise<void> => {
   })
   runtime.passes.wake()
 }
+
+test('a model-supplied ticket name cannot leave the work root, and keeps its ticket id', async () => {
+  const named = (ruleIds: string[]): Assessment => ({
+    decision: 'accept',
+    rule_assessments: ruleIds.map((id, index) => ({ rule_id: id, matched: index === 0, reason: '盘点过' })),
+    direction: { implementation_requested: true, target_basis: 'specified', requires_design_decision: false, evidence: 'README.md' },
+    title: 'Fix the copy', scope: 'README.md', reason: '明确请求', intent_evidence: 'README.md',
+    ticket_name: '../../escape',
+  })
+  const { judge } = scripted((_call, ruleIds) => named(ruleIds))
+  await withRuntime(judge, async runtime => {
+    await ask(runtime)
+    await until(() => !!runtime.store.tickets.list()[0]?.execution, 'the Ticket directory')
+    const ticket = runtime.store.tickets.list()[0]!
+    const root = resolve(runtime.stateDir, 'work')
+    const directory = resolve(ticket.execution!.directory)
+    const step = relative(root, directory)
+    assert.ok(step && !step.startsWith('..') && !isAbsolute(step), `Ticket directory escaped the work root: ${directory}`)
+    assert.ok(ticket.execution!.name.endsWith(ticket.id.slice(0, 6)), 'the directory name still names the Ticket')
+  })
+})
 
 test('an answer that skips a rule earns one repair question, and the correction is what gets decided', async () => {
   // First answer: the message judged against no rule at all. Second: every rule, as required.

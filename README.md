@@ -5,7 +5,7 @@
 原仓库 [deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype) 是 DeepSeek Harness 的插件，
 依赖一个闭源宿主。这里把它的**领域规则**完整复现成一个可以真正跑起来、点得动、读得懂的单进程系统：
 一个运行时依赖（官方 `openai` SDK，只用于研判与 worker 的模型调用）、Node 原生 `node:sqlite` 与原生 HTTP、
-100 个测试、一个六页的控制台。
+112 个测试、一个六页的控制台。
 
 ![总览](docs/shots/overview.png)
 
@@ -38,7 +38,35 @@ docker compose up --build
 # http://127.0.0.1:8787
 ```
 
-镜像只发布到本机回环地址；状态放在 Docker 命名卷 `superagent-state`（可用面板的「状态备份」导出）。容器内 `HOST=0.0.0.0` 是为了端口映射，宿主端口仍绑定在 `127.0.0.1`。**这不是带登录的多用户服务**；如果要在局域网或公网开放，请先加一层带认证的反向代理，并保持 `HOST` 的暴露面最小。
+镜像只发布到本机回环地址；状态放在 Docker 命名卷 `superagent-state`（可用面板的「状态备份」导出）。容器内 `HOST=0.0.0.0` 是为了端口映射，宿主端口仍绑定在 `127.0.0.1`。**这不是多用户/角色权限系统**；局域网或公网开放时，用下面的 Basic 认证和 TLS，并保持 `HOST` 的暴露面最小。
+
+反向代理或隧道转发的 `Host` 默认会被拒绝。要放行，把它写进 `SUPERAGENT_ALLOWED_HOSTS`（逗号分隔，可带端口；不带端口时同一主机的任意端口都放行）：
+
+```bash
+SUPERAGENT_ALLOWED_HOSTS=panel.example.com,superagent.internal npm start
+```
+
+Host 白名单不是认证。需要访问控制时设置 Basic 认证：
+
+```bash
+SUPERAGENT_AUTH_USER=mei SUPERAGENT_AUTH_PASSWORD='a-long-password' npm start
+```
+
+设置密码后，面板和 `/api/*` 都需要浏览器 Basic 认证；`/api/healthz` 保持开放，供容器健康检查使用。`SUPERAGENT_AUTH_USER` 默认 `superagent`。Basic 凭据在 HTTP 上是明文传输的，公网部署必须由 TLS 反向代理终结，并在接入层补登录、限流与审计。它仍然不是多用户/角色系统。
+
+`sa` 和 `scripts/demo-seed.mjs` 也读取同一组 `SUPERAGENT_AUTH_USER` / `SUPERAGENT_AUTH_PASSWORD`，无需额外参数。
+
+入站 webhook 可以不用面板口令，而用独立的 `SUPERAGENT_WEBHOOK_TOKEN`：请求 URL 带 `?token=…`，或带 `X-Superagent-Webhook-Token` 头。它只放行 `/api/sources/<id>/events`；GitHub 的 `X-Hub-Signature-256` 仍应同时开启。
+
+### 密钥加密
+
+面板保存的模型密钥与来源密钥可以用 `SUPERAGENT_SECRET_KEY` 加密后写入 SQLite：
+
+```bash
+SUPERAGENT_SECRET_KEY='a-long-random-secret' npm start
+```
+
+设置后使用 AES-256-GCM；旧库里的明文密钥仍能读取，下一次保存时自动转为密文。**这个 key 不会随数据库或备份保存**，丢失后已加密的密钥无法恢复；请与备份分开保管。worker/预备命令的环境里会移除 `SUPERAGENT_AUTH_*` 与 `SUPERAGENT_SECRET_KEY`。
 
 ### 备份与恢复
 
@@ -86,6 +114,19 @@ docker compose up --build
 | 执行 | 工单的授权、阶段、投递与动作 | [execution](docs/shots/execution.png) |
 | 设置 | 规则、准入表、接受模式、执行环境与版本历史 | [settings](docs/shots/settings.png) |
 
+### 可分享的定位
+
+筛选和来源房间/话题都在 hash 的查询参数里，可以直接复制地址栏给同事；浏览器前进/后退会恢复：
+
+```text
+#/execution?filter=person
+#/eval?filter=accept
+#/trigger?filter=subscribed
+#/source/forum?room=review&topic=<话题名>
+```
+
+工单抽屉的「查看来源」会自动生成带 `room` / `topic` 的地址。
+
 ## 代码地图
 
 ```text
@@ -109,7 +150,7 @@ src/app/           适配层：Store / Effects / Outbox / Registry / Sources / A
   executor.ts      worker：目录、准备命令、报告、review 线程
   sources/         forum（内建对话）+ hook（Webhook）+ github（Issue/PR/评论/CI），都是真正的 Source
 src/web/           React 控制台（六个页面、一套设计变量）
-tests/             100 个测试：领域规则 + 端到端闭环
+tests/             112 个测试：领域规则 + 端到端闭环
 docs/              核心思想解读、复现对照、截图
 DESIGN.md          面板的设计变量与规则
 ```
@@ -159,6 +200,9 @@ worker 想用比研判更强的模型时，在执行里覆盖即可（执行器�
 SUPERAGENT_LLM_MODEL=deepseek-reasoner /绝对路径/bin/worker-agent
 ```
 
+Windows 的 Git Bash 不会把无扩展名的 shebang 脚本当作可执行文件；把 worker 命令写成
+`node "C:\绝对路径\bin\worker-agent.ts"` 即可。
+
 它在一轮里最多做 8 步：读 → 改 → 自己验证 → 用一段话汇报改了什么。文件工具以 `DSH_SUPERAGENT_ROOT` 为根，
 `../` 这种越界路径会被拒绝并回给模型，而不是被跟随；`shell` 仍可按绝对路径运行程序，所以这是受信任执行边界，
 不是安全沙箱——要隔离请给 worker 使用独立的 OS 账号或容器。没配 key 时它直接以退出码 2 失败并说明原因，不会伪装成做完了。
@@ -205,13 +249,15 @@ GitHub 实例默认关闭，因为写回需要凭据。开启它的四步，全�
 原来所在的 Issue/PR，CI 线程没有评论框，回复直接记 `gone`。两种判断由 Source 自己做：默认分支以外的 CI
 不读，跑通的 CI 也不读（绿的构建不提任何请求）。
 
-> 本地按 `localhost` 守卫，真实 webhook 需要隧道或反向代理。设置 Webhook 密钥后签名校验生效；
-> 公网部署还应把 `localhost` 守卫换成你的接入层鉴权。
+> 本地默认按 `localhost` 守卫；真实 webhook 经隧道或反向代理时，把接入层转发的 Host 加进
+> `SUPERAGENT_ALLOWED_HOSTS`，并在 GitHub 实例里设置 Webhook 密钥。启用 Basic 认证后，webhook URL
+> 可使用 `SUPERAGENT_WEBHOOK_TOKEN` 的 `?token=…`，或带同样的 Basic 凭据/由反向代理注入
+> `Authorization`；签名密钥仍应同时开启。公网部署仍应由接入层完成鉴权与限流。
 
 ## 验证
 
 ```bash
-npm test        # 100 个测试
+npm test        # 112 个测试
 npx tsc --noEmit
 npm run web:build
 ```
