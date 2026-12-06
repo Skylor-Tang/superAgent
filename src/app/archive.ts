@@ -6,9 +6,9 @@
  * cross-platform `tar` package write a single gzip file, so a Windows host does not need a system tar binary.
  */
 import { create } from 'tar'
-import { cpSync, mkdtempSync, rmSync } from 'node:fs'
+import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, join, resolve, sep } from 'node:path'
 import type { Store } from './store.ts'
 
 const EXCLUDED = new Set(['superagent.sqlite', 'superagent.sqlite-wal', 'superagent.sqlite-shm', 'superagent.sqlite-journal'])
@@ -18,11 +18,22 @@ export interface StateArchive { file: string; cleanup: () => void }
 export async function createStateArchive(stateDir: string, store: Store): Promise<StateArchive> {
   const staging = mkdtempSync(join(tmpdir(), 'superagent-state-'))
   const file = `${staging}.tar.gz`
+  const stagingPath = resolve(staging)
+  const filePath = resolve(file)
   try {
-    cpSync(stateDir, staging, {
-      recursive: true,
-      filter: source => !EXCLUDED.has(basename(source)),
-    })
+    // Copy one entry at a time. `cpSync(stateDir, staging)` refuses to run when the temporary directory is inside the
+    // state directory (for example `SUPERAGENT_STATE_DIR=/tmp`), even if its filter would skip that entry.
+    for (const name of readdirSync(stateDir)) {
+      if (name === basename(staging)) continue
+      cpSync(join(stateDir, name), join(staging, name), {
+        recursive: true,
+        filter: source => {
+          const absolute = resolve(source)
+          if (absolute === stagingPath || absolute.startsWith(stagingPath + sep) || absolute === filePath) return false
+          return !EXCLUDED.has(basename(source))
+        },
+      })
+    }
     store.backup(join(staging, 'superagent.sqlite'))
     await create({ gzip: true, file, cwd: staging }, ['.'])
     return { file, cleanup: () => { rmSync(staging, { recursive: true, force: true }); rmSync(file, { force: true }) } }
