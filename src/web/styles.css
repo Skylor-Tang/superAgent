@@ -299,6 +299,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--focus); outline
 .card-body { padding: 14px; }
 .card-body.tight { padding: 0; }
 .card-foot { padding: 10px 14px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--fg-muted); }
+.card-foot .row > span:first-child { white-space: nowrap; }
 
 /* 指标卡 */
 .metric {
