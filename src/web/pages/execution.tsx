@@ -84,7 +84,15 @@ export function ExecutionPage({ param, go, notify, state, query }: PageProps) {
   }, [tickets.data, selected])
 
   const detail = useQuery(() => selected ? api.ticket(selected) : Promise.resolve(undefined), [selected], 2_500)
-  useEffect(() => { if (!selected) { setStopTarget(undefined); setAcceptTarget(undefined) } }, [selected])
+  // Changing the selected ticket invalidates any dialog that belonged to the previous one. While a dialog is open the
+  // drawer refuses to close on outside clicks, so this effect is not triggered by clicking the dialog itself.
+  useEffect(() => {
+    setConfirmStop(false)
+    setConfirmAccept(false)
+    setConfirmAcceptAll(false)
+    setStopTarget(undefined)
+    setAcceptTarget(undefined)
+  }, [selected])
 
   const act = async (label: string, run: () => Promise<unknown>) => {
     if (acting) return
@@ -303,7 +311,12 @@ export function ExecutionPage({ param, go, notify, state, query }: PageProps) {
         sub={detail.data ? <span className="row" style={{ gap: 8 }}><StageCell ticket={detail.data} />
           <span className="mono">{detail.data.id.slice(0, 10)}</span>
           <span>·</span><span>{domain.viaLabel[detail.data.via] ?? detail.data.via}</span></span> : undefined}
-        onClose={() => { setSelected(undefined); window.location.hash = '#/execution' }}
+        onClose={() => {
+          // A confirmation is rendered outside the drawer. Its clicks must not be mistaken for a click on the backdrop.
+          if (confirmStop || confirmAccept || confirmAcceptAll) return
+          setSelected(undefined)
+          window.location.hash = '#/execution'
+        }}
         actions={detail.data ? (
           <>
             <Btn size="sm" variant="ghost" onClick={() => { const id = detail.data?.id; if (id) void copy(id) }}
