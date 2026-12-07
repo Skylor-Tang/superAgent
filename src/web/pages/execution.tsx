@@ -33,6 +33,10 @@ export function ExecutionPage({ param, go, notify, state, query }: PageProps) {
   const [confirmStop, setConfirmStop] = useState(false)
   const [confirmAccept, setConfirmAccept] = useState(false)
   const [confirmAcceptAll, setConfirmAcceptAll] = useState(false)
+  // The confirmation owns the id/thread it was opened for. The drawer can reload or close underneath it without making
+  // the confirmed action read a second time from a payload that is no longer there.
+  const [stopTarget, setStopTarget] = useState<string>()
+  const [acceptTarget, setAcceptTarget] = useState<string>()
   const [limit, setLimit] = useState(100)
   const tickets = useQuery(() => api.tickets(filter, limit), [filter, limit], 3_000)
   const open = useQuery(() => api.tickets('open', 1000), [], 3_000)
@@ -80,6 +84,7 @@ export function ExecutionPage({ param, go, notify, state, query }: PageProps) {
   }, [tickets.data, selected])
 
   const detail = useQuery(() => selected ? api.ticket(selected) : Promise.resolve(undefined), [selected], 2_500)
+  useEffect(() => { if (!selected) { setStopTarget(undefined); setAcceptTarget(undefined) } }, [selected])
 
   const act = async (label: string, run: () => Promise<unknown>) => {
     if (acting) return
@@ -321,8 +326,8 @@ export function ExecutionPage({ param, go, notify, state, query }: PageProps) {
                 <Icon name="retry" size={12} />{t('ex.retry')}
               </Btn>
             ) : null}
-            {detail.data.follows.filter(follow => !follow.closed).length ? (
-              <Btn size="sm" variant="primary" disabled={acting} onClick={() => setConfirmAccept(true)}>
+            {detail.data.follows?.some(follow => !follow.closed) ? (
+              <Btn size="sm" variant="primary" disabled={acting} onClick={() => { const follow = detail.data?.follows?.find(f => !f.closed); if (follow) { setAcceptTarget(follow.thread); setConfirmAccept(true) } }}>
                 <Icon name="check" size={12} />{t('ex.accept')}
               </Btn>
             ) : null}
@@ -332,7 +337,7 @@ export function ExecutionPage({ param, go, notify, state, query }: PageProps) {
               </Btn>
             ) : null}
             {!detail.data.ended ? (
-              <Btn size="sm" variant="danger" disabled={acting} onClick={() => setConfirmStop(true)}>
+              <Btn size="sm" variant="danger" disabled={acting} onClick={() => { const id = detail.data?.id; if (id) { setStopTarget(id); setConfirmStop(true) } }}>
                 <Icon name="stop" size={12} />{t('ex.stop')}
               </Btn>
             ) : null}
@@ -349,18 +354,27 @@ export function ExecutionPage({ param, go, notify, state, query }: PageProps) {
         title={t('ex.stop.title')}
         body={t('ex.stop.body')}
         confirmLabel={t('ex.stop.confirm')}
-        onCancel={() => setConfirmStop(false)}
-        onConfirm={() => { setConfirmStop(false); void act(t('ex.stopped'), () => api.stop(detail.data!.id, t('ex.stopped'))) }}
+        onCancel={() => { setConfirmStop(false); setStopTarget(undefined) }}
+        onConfirm={() => {
+          setConfirmStop(false)
+          const id = stopTarget
+          setStopTarget(undefined)
+          if (!id) { notify(t('ex.failed'), true); return }
+          void act(t('ex.stopped'), () => api.stop(id, t('ex.stopped')))
+        }}
       />
       <Confirm
         open={confirmAccept}
         title={t('ex.accept.title')}
         body={t('ex.accept.body')}
         confirmLabel={t('ex.accept.confirm')}
-        onCancel={() => setConfirmAccept(false)}
+        onCancel={() => { setConfirmAccept(false); setAcceptTarget(undefined) }}
         onConfirm={() => {
           setConfirmAccept(false)
-          void act(t('ex.accepted'), () => api.closeThread(detail.data!.follows.find(f => !f.closed)!.thread, 'merged'))
+          const thread = acceptTarget
+          setAcceptTarget(undefined)
+          if (!thread) { notify(t('ex.failed'), true); return }
+          void act(t('ex.accepted'), () => api.closeThread(thread, 'merged'))
         }}
       />
       <Confirm
@@ -513,11 +527,11 @@ function TicketDetailView({ ticket, notify, onChanged, go }: {
         ) : null}
       </div>
 
-      {ticket.follows.length ? (
+      {ticket.follows?.length ? (
         <>
           <div className="section-title"><h3>{t('ex.follows.title')}</h3><span className="hint">{t('ex.follows.hint')}</span></div>
           <div className="stack tight">
-            {ticket.follows.map(follow => (
+            {ticket.follows?.map(follow => (
               <div className="row spread rule" key={follow.thread} style={{ gap: 8 }}>
                 <span className="mono" style={{ fontSize: 11.5 }}>{follow.thread}</span>
                 <span className="row" style={{ gap: 6 }}>
