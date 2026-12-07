@@ -70,7 +70,7 @@ export function OverviewPage({ go, reload, state, projects, activeProject, switc
           v={need}
           f={need
             ? t('ov.needsPerson.footer', {
-              answer: data!.byAction.answer, review: data!.byAction.review, blocked: data!.byAction.blocked + data!.byAction.failed,
+              answer: data?.byAction.answer ?? 0, review: data?.byAction.review ?? 0, blocked: (data?.byAction.blocked ?? 0) + (data?.byAction.failed ?? 0),
             })
             : t('ov.needsPerson.empty')}
           onClick={() => go('execution', 'person')}
