@@ -306,7 +306,7 @@ export function ExecutionPage({ param, go, notify, state, query }: PageProps) {
         onClose={() => { setSelected(undefined); window.location.hash = '#/execution' }}
         actions={detail.data ? (
           <>
-            <Btn size="sm" variant="ghost" onClick={() => void copy(detail.data!.id)}
+            <Btn size="sm" variant="ghost" onClick={() => { const id = detail.data?.id; if (id) void copy(id) }}
               title={t('common.copy')} ariaLabel={t('ex.copy.id')}>
               <Icon name="copy" size={12} />{t('ex.copy.id')}
             </Btn>
@@ -316,13 +316,13 @@ export function ExecutionPage({ param, go, notify, state, query }: PageProps) {
               </Btn>
             ) : null}
             {detail.data.origin.thread ? (
-              <Btn size="sm" variant="ghost" onClick={() => go('trigger', detail.data!.origin.thread!)}>
+              <Btn size="sm" variant="ghost" onClick={() => { const thread = detail.data?.origin.thread; if (thread) go('trigger', thread) }}>
                 <Icon name="link" size={12} />{t('ex.viewThread')}
               </Btn>
             ) : null}
             {detail.data.canRetry ? (
               <Btn size="sm" variant="primary" disabled={acting}
-                onClick={() => void act(t('ex.retried'), () => api.retry(detail.data!.id))}>
+                onClick={() => { const id = detail.data?.id; if (id) void act(t('ex.retried'), () => api.retry(id)) }}>
                 <Icon name="retry" size={12} />{t('ex.retry')}
               </Btn>
             ) : null}
@@ -332,7 +332,7 @@ export function ExecutionPage({ param, go, notify, state, query }: PageProps) {
               </Btn>
             ) : null}
             {detail.data.mayRequestStatus ? (
-              <Btn size="sm" disabled={acting} onClick={() => void act(t('ex.statusAsked'), () => api.status(detail.data!.id))}>
+              <Btn size="sm" disabled={acting} onClick={() => { const id = detail.data?.id; if (id) void act(t('ex.statusAsked'), () => api.status(id)) }}>
                 {t('ex.requestStatus')}
               </Btn>
             ) : null}

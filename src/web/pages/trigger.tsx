@@ -157,7 +157,7 @@ export function TriggerPage({ param, go, notify, query }: PageProps) {
               hint={
                 <span className="row" style={{ gap: 6 }}>
                   <span className="mono">{detail.data.key}</span>
-                  <Btn size="sm" variant="ghost" onClick={() => void copy(detail.data!.key)}
+                  <Btn size="sm" variant="ghost" onClick={() => { const key = detail.data?.key; if (key) void copy(key) }}
                     title={t('common.copy')} ariaLabel={t('common.copy')}><Icon name="copy" size={12} /></Btn>
                 </span>
               }
@@ -194,7 +194,7 @@ export function TriggerPage({ param, go, notify, query }: PageProps) {
                   </div>
                 ) : null}
                 {triggers.slice().reverse().map(trigger => {
-                  const decision = detail.data!.decisions.find(item => item.triggerIds.includes(trigger.id))
+                  const decision = detail.data?.decisions.find(item => item.triggerIds.includes(trigger.id))
                   const state = disposition(trigger)
                   return (
                     <div key={trigger.id} className={`tl-row ${decision ? `kind-${decision.kind}` : ''}`}>
@@ -280,7 +280,9 @@ export function TriggerPage({ param, go, notify, query }: PageProps) {
         onCancel={() => setConfirmUnsubscribe(false)}
         onConfirm={async () => {
           setConfirmUnsubscribe(false)
-          try { await api.unsubscribe(detail.data!.key); detail.reload(); notify(t('tg.unsubscribed')) } catch (error) { notify(String(error), true) }
+          const key = detail.data?.key
+          if (!key) { notify(t('ex.failed'), true); return }
+          try { await api.unsubscribe(key); detail.reload(); notify(t('tg.unsubscribed')) } catch (error) { notify(String(error), true) }
         }}
       />
     </div>
