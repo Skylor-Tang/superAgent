@@ -1,30 +1,31 @@
 /**
- * 设置：五个分组，一个保存条。
+ * 设置：九个分组，各自独立保存。
  *
- * 每个分组独立保存并各自留版本，所以两个人同时改不同分组不会互相覆盖；保存条只在有改动时出现，并说明会影响到什么。
+ * 左侧是分组导航，右侧只放当前分组；每个分组独立留版本，所以两个人同时改不同分组不会互相覆盖。保存条只在有改动
+ * 时出现，并说明会影响到什么。
  */
 import { useEffect, useMemo, useState } from 'react'
 import { activeProject, api, setProject, useQuery } from '../api.ts'
 import type { PageProps } from '../page.ts'
 import { useLocale } from '../locale.tsx'
 import { useDirtyDraft } from '../dirty.ts'
-import { Btn, Card, CardHead, Chip, Confirm, Empty, Icon, LoadError, Segmented, copyText, useDomain, ago, fullTime } from '../ui.tsx'
+import { ago, Btn, Card, CardHead, Confirm, Empty, Icon, LoadError, Segmented, copyText, fullTime, useDomain } from '../ui.tsx'
 import type { FieldSpec, LlmEndpointView, SecretView, SettingsView } from '../types.ts'
 import type { MessageKey } from '../locales/zh.ts'
 
 type Group = 'project' | 'router' | 'policy' | 'eval' | 'executor' | 'sources' | 'llm' | 'history' | 'health'
 
 /** The sections, in the order a person sets the system up: what may be done, how it is judged, and by which model. */
-const GROUPS: { value: Group; label: MessageKey; hint: MessageKey }[] = [
-  { value: 'project', label: 'st.group.project', hint: 'st.group.project.hint' },
-  { value: 'router', label: 'st.group.router', hint: 'st.group.router.hint' },
-  { value: 'policy', label: 'st.group.policy', hint: 'st.group.policy.hint' },
-  { value: 'eval', label: 'st.group.eval', hint: 'st.group.eval.hint' },
-  { value: 'executor', label: 'st.group.executor', hint: 'st.group.executor.hint' },
-  { value: 'llm', label: 'st.group.llm', hint: 'st.group.llm.hint' },
-  { value: 'sources', label: 'st.group.sources', hint: 'st.group.sources.hint' },
-  { value: 'history', label: 'st.group.history', hint: 'st.group.history.hint' },
-  { value: 'health', label: 'st.group.health', hint: 'st.group.health.hint' },
+const GROUPS: { value: Group; label: MessageKey; hint: MessageKey; icon: string }[] = [
+  { value: 'policy', label: 'st.group.policy', hint: 'st.group.policy.hint', icon: 'eval' },
+  { value: 'eval', label: 'st.group.eval', hint: 'st.group.eval.hint', icon: 'trigger' },
+  { value: 'executor', label: 'st.group.executor', hint: 'st.group.executor.hint', icon: 'execution' },
+  { value: 'llm', label: 'st.group.llm', hint: 'st.group.llm.hint', icon: 'globe' },
+  { value: 'sources', label: 'st.group.sources', hint: 'st.group.sources.hint', icon: 'source' },
+  { value: 'project', label: 'st.group.project', hint: 'st.group.project.hint', icon: 'overview' },
+  { value: 'router', label: 'st.group.router', hint: 'st.group.router.hint', icon: 'conversations' },
+  { value: 'history', label: 'st.group.history', hint: 'st.group.history.hint', icon: 'file' },
+  { value: 'health', label: 'st.group.health', hint: 'st.group.health.hint', icon: 'shield' },
 ]
 
 export function SettingsPage({ notify, state, param, go, switchProject }: PageProps) {
@@ -34,7 +35,7 @@ export function SettingsPage({ notify, state, param, go, switchProject }: PagePr
     : GROUPS.find(item => item.value === value)?.value
   const [group, setGroup] = useState<Group>(() => groupOf(param) ?? 'policy')
   const reveal = (): void => {
-    if (!window.matchMedia('(max-width: 860px)').matches) return
+    if (!window.matchMedia('(max-width: 1080px)').matches) return
     window.setTimeout(() => document.getElementById('settings-panel')?.scrollIntoView({ block: 'start' }), 50)
   }
   useEffect(() => {
@@ -49,33 +50,29 @@ export function SettingsPage({ notify, state, param, go, switchProject }: PagePr
   }
   const view = useQuery(() => api.settings(), [], 0)
   const data = view.data
+  const current = GROUPS.find(item => item.value === group)!
 
   return (
-    <>
-      <div className="grid side-main">
-        <Card>
-          <CardHead title={t('st.groups')} hint={data ? t('st.revision', { revision: data.revision }) : undefined} />
-          <div className="card-body tight">
-            <div className="list">
-              {GROUPS.map(item => (
-                <button key={item.value} className={`list-row ${group === item.value ? 'selected' : ''}`} onClick={() => choose(item.value)}>
-                  <span className="grow">
-                    <span className="title">{t(item.label)}</span>
-                    <span className="sub">{t(item.hint)}</span>
-                  </span>
-                  <Icon name="chevron" size={14} className="faint" />
-                </button>
-              ))}
-            </div>
-            <div className="card-foot">
-              <div className="row spread"><span>{t('st.policyVersion')}</span><span className="mono">{data?.policyVersion.slice(0, 10) ?? '…'}</span></div>
-              <div className="row spread"><span>{t('st.judge')}</span><span className="mono">{data?.judge.name ?? '…'}</span></div>
-              <div className="row spread"><span>{t('st.stateDir')}</span><span className="mono truncate" style={{ maxWidth: 150 }} title={data?.stateDir}>{data?.stateDir}</span></div>
-            </div>
+    <div className="settings-layout">
+      <nav className="settings-nav" aria-label={t('st.groups')}>
+        {GROUPS.map((item, index) => (
+          <div key={item.value} style={{ display: 'contents' }}>
+            {index === 7 ? <div className="sep" /> : null}
+            <button type="button" aria-current={group === item.value ? 'true' : undefined} onClick={() => choose(item.value)}>
+              <Icon name={item.icon} size={15} />{t(item.label)}
+            </button>
           </div>
-        </Card>
+        ))}
+        <div className="sep" />
+        <button type="button" onClick={() => go('overview')}><Icon name="arrow" size={15} />{t('st.backOverview')}</button>
+      </nav>
 
-        <div id="settings-panel">
+      <div>
+        <div className="s-head">
+          <h2>{t(current.label)}</h2>
+          <p>{t(current.hint)}{data ? ` · ${t('st.revision', { revision: data.revision })}` : ''}</p>
+        </div>
+        <div className="settings-panel" id="settings-panel">
           {!data ? <Card>{view.error ? <LoadError message={view.error} onRetry={view.reload} /> : <div className="loading">{t('st.loading')}</div>}</Card> : null}
           {data ? (
             <>
@@ -93,7 +90,7 @@ export function SettingsPage({ notify, state, param, go, switchProject }: PagePr
           ) : null}
         </div>
       </div>
-    </>
+    </div>
   )
 }
 
@@ -116,31 +113,29 @@ function RouterPanel({ notify, go }: { notify: (text: string, error?: boolean) =
     window.location.reload()
   }
   const label = (result: string): string => t(`rt.result.${result}` as MessageKey)
-  const tone = (result: string): 'teal' | 'red' | 'amber' | 'line' =>
-    result === 'stored' ? 'teal' : result === 'error' ? 'red' : result === 'duplicate' ? 'amber' : 'line'
+  const tone = (result: string): 'teal' | 'red' | 'amber' | 'neutral' =>
+    result === 'stored' ? 'teal' : result === 'error' ? 'red' : result === 'duplicate' ? 'amber' : 'neutral'
   const counters = data?.counters ?? { received: 0, stored: 0, duplicate: 0, filtered: 0, ignored: 0, errors: 0 }
 
   return (
-    <div className="stack">
+    <>
       <Card>
-        <CardHead title={t('st.group.router')} hint={t('rt.hint')}
+        <CardHead title={t('rt.endpoints')} hint={t('rt.hint')}
           right={<div className="row" style={{ gap: 6 }}><Btn size="sm" variant="ghost" onClick={() => go('settings', 'sources')}>{t('nav.source')}</Btn><Btn size="sm" variant="ghost" onClick={router.reload}>{t('rt.refresh')}</Btn></div>} />
         <div className="card-body stack">
-          <div className="grid cols-2">
-            <div className="router-endpoint">
-              <div className="grow" style={{ minWidth: 0 }}>
-                <div className="section-title"><h3>{t('rt.github')}</h3></div>
-                <code className="mono truncate" title={github}>{github}</code>
-              </div>
-              <Btn size="sm" onClick={() => void copy(github)}>{t('rt.copy')}</Btn>
+          <div className="router-endpoint">
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div className="eyebrow" style={{ marginBottom: 4 }}>{t('rt.github')}</div>
+              <code className="mono truncate" title={github}>{github}</code>
             </div>
-            <div className="router-endpoint">
-              <div className="grow" style={{ minWidth: 0 }}>
-                <div className="section-title"><h3>{t('rt.hook')}</h3></div>
-                <code className="mono truncate" title={hook}>{hook}</code>
-              </div>
-              <Btn size="sm" onClick={() => void copy(hook)}>{t('rt.copy')}</Btn>
+            <Btn size="sm" onClick={() => void copy(github)}>{t('rt.copy')}</Btn>
+          </div>
+          <div className="router-endpoint">
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div className="eyebrow" style={{ marginBottom: 4 }}>{t('rt.hook')}</div>
+              <code className="mono truncate" title={hook}>{hook}</code>
             </div>
+            <Btn size="sm" onClick={() => void copy(hook)}>{t('rt.copy')}</Btn>
           </div>
           <div className="tl-note">
             <span className="mono">X-Superagent-Project</span>
@@ -159,7 +154,7 @@ function RouterPanel({ notify, go }: { notify: (text: string, error?: boolean) =
               ['filtered', t('rt.filtered')], ['ignored', t('rt.ignored')], ['errors', t('rt.errors')],
             ] as const).map(([key, text]) => (
               <div className={`router-stat ${key === 'errors' && counters.errors ? 'problem' : ''}`} key={key}>
-                <span className="k">{text}</span><b className="v num">{counters[key]}</b>
+                <span className="k">{text}</span><b className="v">{counters[key]}</b>
               </div>
             ))}
           </div>
@@ -178,10 +173,12 @@ function RouterPanel({ notify, go }: { notify: (text: string, error?: boolean) =
               <tbody>
                 {data.routes.map(route => (
                   <tr key={`${route.projectId}:${route.sourceId}`}>
-                    <td data-label={t('rt.column.project')}><div className="primary">{route.projectName}</div><div className="secondary mono">{route.projectId}</div></td>
-                    <td data-label={t('rt.column.source')}><div className="mono">{route.kind}</div>{route.sourceId !== route.kind ? <div className="secondary mono">{route.sourceId}</div> : null}</td>
+                    <td data-label={t('rt.column.project')}><div className="row-title">{route.projectName}</div><div className="row-sub">{route.projectId}</div></td>
+                    <td data-label={t('rt.column.source')}><div className="mono">{route.kind}</div>{route.sourceId !== route.kind ? <div className="row-sub">{route.sourceId}</div> : null}</td>
                     <td data-label={t('rt.column.identifier')} className="mono">{route.identifier}</td>
-                    <td data-label={t('rt.column.enabled')}><Chip tone={route.enabled ? 'teal' : 'line'}>{route.enabled ? t('rt.enabled') : t('rt.disabled')}</Chip></td>
+                    <td data-label={t('rt.column.enabled')}>
+                      <span className={`tag-mini ${route.enabled ? 'teal' : ''}`}>{route.enabled ? t('rt.enabled') : t('rt.disabled')}</span>
+                    </td>
                     <td data-label={t('rt.column.last')} className="faint nowrap">
                       {route.lastResult ? <>{label(route.lastResult)} · {ago(route.lastAt, t)}</> : '—'}
                       {route.lastError ? <div className="err">{route.lastError}</div> : null}
@@ -212,8 +209,8 @@ function RouterPanel({ notify, go }: { notify: (text: string, error?: boolean) =
                     <td data-label={t('rt.column.time')} className="faint nowrap">{fullTime(event.at)}</td>
                     <td data-label={t('rt.column.source')} className="mono">{event.source}{event.sourceId && event.sourceId !== event.source ? ` · ${event.sourceId}` : ''}</td>
                     <td data-label={t('rt.column.project')} className="mono">{event.projectName ?? event.projectId ?? '—'}</td>
-                    <td data-label={t('rt.column.result')}><Chip tone={tone(event.result)}>{label(event.result)}</Chip></td>
-                    <td data-label={t('rt.column.detail')} className="secondary">
+                    <td data-label={t('rt.column.result')}><span className={`tag-mini ${tone(event.result) === 'neutral' ? '' : tone(event.result)}`}>{label(event.result)}</span></td>
+                    <td data-label={t('rt.column.detail')} className="muted">
                       {event.error ? <span className="err">{event.error}</span> : event.identifier ?? '—'}
                     </td>
                   </tr>
@@ -223,7 +220,7 @@ function RouterPanel({ notify, go }: { notify: (text: string, error?: boolean) =
           )}
         </div>
       </Card>
-    </div>
+    </>
   )
 }
 
@@ -283,71 +280,73 @@ function ProjectForm({ notify, reload, switchProject }: { notify: (text: string,
   useDirtyDraft(dirty)
 
   return (
-    <div className="stack">
+    <>
       <Card>
-        <CardHead title={t('st.group.project')} hint={t('st.group.project.hint')} />
+        <CardHead title={t('st.project.current')} hint={t('st.project.saveNote')} />
         <div className="card-body stack">
           {!data ? (projects.error ? <LoadError message={projects.error} onRetry={projects.reload} /> : <div className="loading">{t('st.loading')}</div>) : null}
           {data ? (
             <>
               <div className="row spread wrap">
                 <div>
-                  <div style={{ fontWeight: 500 }}>{current?.name ?? t('st.project.empty')}</div>
-                  <div className="faint mono" style={{ fontSize: 11 }}>{current?.id}</div>
+                  <div style={{ fontWeight: 600 }}>{current?.name ?? t('st.project.empty')}</div>
+                  <div className="row-sub">{current?.id}</div>
                 </div>
                 <span className="faint mono truncate" style={{ maxWidth: 360, fontSize: 11 }} title={current?.root}>{current?.root}</span>
               </div>
-              <div className="grid cols-2">
+              <div className="grid-form">
                 <div className="field">
-                  <label>{t('st.project.name')}</label>
-                  <input value={name} placeholder={t('st.project.name.placeholder')} onChange={event => setName(event.target.value)} />
+                  <label htmlFor="project-name">{t('st.project.name')}</label>
+                  <input id="project-name" value={name} placeholder={t('st.project.name.placeholder')} onChange={event => setName(event.target.value)} />
                 </div>
                 <div className="field">
-                  <label>{t('st.project.root')}</label>
-                  <input value={root} placeholder={t('st.project.root.placeholder')} onChange={event => setRoot(event.target.value)} />
+                  <label htmlFor="project-root">{t('st.project.root')}</label>
+                  <input id="project-root" value={root} placeholder={t('st.project.root.placeholder')} onChange={event => setRoot(event.target.value)} />
                   <div className="hint">{t('st.project.root.hint')}</div>
                 </div>
               </div>
               {current?.error ? <div className="tl-note err">{t('st.project.error')}：{current.error}</div> : null}
-              <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
-                <Btn size="sm" variant="ghost" disabled={!dirty || busy}
-                  onClick={() => { setName(current?.name ?? ''); setRoot(current?.root ?? '') }}>{t('st.discard')}</Btn>
-                <Btn size="sm" variant="primary" disabled={!dirty || busy} onClick={() => void save()}>{busy ? t('st.saving') : t('st.project.save')}</Btn>
-              </div>
-              <div className="sep" />
-              <div className="section-title project-list-title"><h3>{t('st.project.existing')}</h3><span className="hint">{t('ov.portfolio.hint')}</span></div>
-              <div className="list">
-                {data.projects.map(project => (
-                  <button key={project.id} type="button" className={`list-row ${project.id === currentId ? 'selected' : ''}`}
-                    onClick={() => { if (project.id !== currentId) switchProject ? switchProject(project.id) : (setProject(project.id), window.location.reload()) }}>
-                    <span className="grow">
-                      <span className="title">{project.name}{project.id === currentId ? ` · ${t('ov.portfolio.current')}` : ''}</span>
-                      <span className="sub mono truncate">{project.root}</span>
-                    </span>
-                    <span className="row" style={{ gap: 6 }}>
-                      {project.needsPerson ? <Chip tone="orange">{project.needsPerson}</Chip> : null}
-                      {project.problems ? <Chip tone="red">{project.problems}</Chip> : null}
-                      {project.error ? <Chip tone="red">{t('st.project.error')}</Chip> : null}
-                    </span>
-                  </button>
-                ))}
-              </div>
+              <SaveBar dirty={dirty} note={t('st.project.saveNote')} busy={busy}
+                onReset={() => { setName(current?.name ?? ''); setRoot(current?.root ?? '') }} onSave={() => void save()} />
             </>
           ) : null}
         </div>
       </Card>
 
       <Card>
+        <CardHead title={t('st.project.existing')} hint={t('ov.portfolio.hint')} />
+        <div className="card-body tight">
+          <div className="conv-rooms">
+            {data?.projects.map(project => (
+              <button key={project.id} type="button" className="conv-room" aria-current={project.id === currentId ? 'true' : undefined}
+                onClick={() => { if (project.id !== currentId) switchProject ? switchProject(project.id) : (setProject(project.id), window.location.reload()) }}>
+                <span className="r-mark" aria-hidden="true" />
+                <span className="r-text">
+                  <span className="r-name">{project.name}{project.id === currentId ? ` · ${t('ov.portfolio.current')}` : ''}</span>
+                  <span className="r-sub mono">{project.root}</span>
+                </span>
+                <span className="row" style={{ gap: 5 }}>
+                  {project.needsPerson ? <span className="tag-mini signal">{project.needsPerson}</span> : null}
+                  {project.problems ? <span className="tag-mini">{project.problems}</span> : null}
+                  {project.error ? <span className="tag-mini signal">{t('st.project.error')}</span> : null}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </Card>
+
+      <Card>
         <CardHead title={t('st.project.create')} hint={t('st.project.create.hint')} />
         <div className="card-body stack">
-          <div className="grid cols-2">
+          <div className="grid-form">
             <div className="field">
-              <label>{t('st.project.name')}</label>
-              <input value={newName} placeholder={t('st.project.name.placeholder')} onChange={event => setNewName(event.target.value)} />
+              <label htmlFor="new-project-name">{t('st.project.name')}</label>
+              <input id="new-project-name" value={newName} placeholder={t('st.project.name.placeholder')} onChange={event => setNewName(event.target.value)} />
             </div>
             <div className="field">
-              <label>{t('st.project.root')}</label>
-              <input value={newRoot} placeholder={t('st.project.root.placeholder')} onChange={event => setNewRoot(event.target.value)} />
+              <label htmlFor="new-project-root">{t('st.project.root')}</label>
+              <input id="new-project-root" value={newRoot} placeholder={t('st.project.root.placeholder')} onChange={event => setNewRoot(event.target.value)} />
             </div>
           </div>
           <div className="row" style={{ justifyContent: 'flex-end' }}>
@@ -357,7 +356,7 @@ function ProjectForm({ notify, reload, switchProject }: { notify: (text: string,
           </div>
         </div>
       </Card>
-    </div>
+    </>
   )
 }
 
@@ -377,6 +376,7 @@ function SaveBar({ dirty, note, onSave, onReset, busy }: {
   if (!dirty) return null
   return (
     <div className="savebar">
+      <span className="mini-dot amber" aria-hidden="true" />
       <span className="grow">{note}</span>
       <Btn size="sm" onClick={onReset}>{t('st.discard')}</Btn>
       <Btn size="sm" variant="primary" onClick={onSave} disabled={busy}>{busy ? t('st.saving') : t('st.save')}</Btn>
@@ -421,67 +421,60 @@ function PolicyForm({ data, notify, reload }: { data: SettingsView; notify: (tex
   }
 
   return (
-    <Card>
-      <CardHead title={t('st.group.policy')} hint={t('st.policy.hint')} />
-      <div className="card-body stack">
-        <div className="section-title"><h3>{t('st.rules')}</h3><span className="hint">{t('st.rules.hint')}</span></div>
-        <div className="settings-grid">
-          {value.rules.map((rule, index) => (
-            <div className="rule" key={rule.id}>
-              <div className="head">
-                <label className="switch">
-                  <input type="checkbox" checked={rule.enabled} aria-label={`${t('st.rule.enabled')} ${rule.name}`} onChange={event => {
-                    const rules = [...value.rules]
-                    rules[index] = { ...rule, enabled: event.target.checked }
-                    setValue({ ...value, rules })
-                  }} />
-                  <span className="track" />
-                </label>
-                <input className="name" style={{ border: 0, background: 'transparent', padding: 0, height: 'auto', width: 220 }}
-                  value={rule.name} onChange={event => {
-                    const rules = [...value.rules]
-                    rules[index] = { ...rule, name: event.target.value }
-                    setValue({ ...value, rules })
-                  }} aria-label={t('st.rule.name')} />
-                <span className="id">{rule.id}</span>
-                <span className="spacer" />
-                <Btn size="sm" variant="ghost" onClick={() => setValue({ ...value, rules: value.rules.filter(item => item.id !== rule.id) })}>
-                  {t('st.delete')}
-                </Btn>
-              </div>
-              <textarea value={rule.instruction} onChange={event => {
-                const rules = [...value.rules]
-                rules[index] = { ...rule, instruction: event.target.value }
-                setValue({ ...value, rules })
-              }} aria-label={t('st.rule.instruction')} />
-            </div>
-          ))}
-        </div>
-        <div className="row">
-          <Btn size="sm" onClick={() => {
-            const used = new Set(value.rules.map(rule => rule.id))
-            let index = value.rules.length + 1
-            while (used.has(`rule-${index}`)) index++
-            setValue({
-              ...value,
-              rules: [...value.rules, { id: `rule-${index}`, name: t('st.rule.new'), enabled: true, instruction: t('st.rule.newInstruction') }],
-            })
-          }}><Icon name="check" size={12} />{t('st.rule.add')}</Btn>
-        </div>
+    <>
+      <p className="muted" style={{ fontSize: 12, margin: 0 }}>{t('st.policy.hint')}</p>
 
-        <div className="sep" />
-        <div className="section-title"><h3>{t('st.allow.lists')}</h3><span className="hint">{t('st.allow.lists.hint')}</span></div>
-        <div className="row wrap">
-          <Segmented
-            value={sourceId}
-            options={data.sources.map(source => ({ value: source.id, label: pick(source.title) }))}
-            onChange={setSourceId}
-          />
+      <div className="settings-block">
+        <div className="section-label">{t('st.rules')}</div>
+        {value.rules.map((rule, index) => (
+          <div className="rule-card" key={rule.id}>
+            <div className="r-head">
+              <label className="switch">
+                <input type="checkbox" checked={rule.enabled} aria-label={`${t('st.rule.enabled')} ${rule.name}`} onChange={event => {
+                  const rules = [...value.rules]
+                  rules[index] = { ...rule, enabled: event.target.checked }
+                  setValue({ ...value, rules })
+                }} />
+                <span className="track" />
+              </label>
+              <input className="rule-name" value={rule.name} aria-label={t('st.rule.name')} onChange={event => {
+                const rules = [...value.rules]
+                rules[index] = { ...rule, name: event.target.value }
+                setValue({ ...value, rules })
+              }} />
+              <span className="rid">{rule.id}</span>
+              <Btn size="sm" variant="quiet" onClick={() => setValue({ ...value, rules: value.rules.filter(item => item.id !== rule.id) })}>
+                {t('st.delete')}
+              </Btn>
+            </div>
+            <textarea value={rule.instruction} aria-label={t('st.rule.instruction')} onChange={event => {
+              const rules = [...value.rules]
+              rules[index] = { ...rule, instruction: event.target.value }
+              setValue({ ...value, rules })
+            }} />
+          </div>
+        ))}
+        <Btn size="sm" className="rule-add" onClick={() => {
+          const used = new Set(value.rules.map(rule => rule.id))
+          let index = value.rules.length + 1
+          while (used.has(`rule-${index}`)) index++
+          setValue({
+            ...value,
+            rules: [...value.rules, { id: `rule-${index}`, name: t('st.rule.new'), enabled: true, instruction: t('st.rule.newInstruction') }],
+          })
+        }}><Icon name="check" size={12} />{t('st.rule.add')}</Btn>
+      </div>
+
+      <div className="settings-block">
+        <div className="section-label">{t('st.allow.lists')}</div>
+        <p className="muted" style={{ fontSize: 11.5, margin: '0 0 10px' }}>{t('st.allow.lists.hint')}</p>
+        <div className="row wrap" style={{ marginBottom: 12 }}>
+          <Segmented value={sourceId} options={data.sources.map(source => ({ value: source.id, label: pick(source.title) }))} onChange={setSourceId} />
         </div>
         {!sourceId ? <Empty title={t('st.empty.sources')} /> : (
-          <div className="stack">
-            <div className="stack tight">
-              <div className="section-title"><h3>{t('st.allow.who')}</h3></div>
+          <>
+            <div className="section-label">{t('st.allow.who')}</div>
+            <div className="stack tight" style={{ marginBottom: 18 }}>
               {part.allowed.map((entry, index) => (
                 <div className="row" key={index} style={{ gap: 6 }}>
                   <input value={entry.id} placeholder={t('st.allow.id')} aria-label={t('st.allow.id')} onChange={event => {
@@ -500,69 +493,65 @@ function PolicyForm({ data, notify, reload }: { data: SettingsView; notify: (tex
               <Btn size="sm" onClick={() => setPart({ allowed: [...part.allowed, { id: '', name: '' }] })}>{t('st.allow.add')}</Btn>
               <div className="faint" style={{ fontSize: 11 }}>{t('st.allow.note')}</div>
             </div>
-            <div className="stack tight">
-              <div className="section-title"><h3>{t('st.table')}</h3></div>
-              <table className="admission">
-                <thead><tr><th>{t('st.table.scope')}</th><th>{t('st.table.listedUnaddressed')}</th><th>{t('st.table.unlistedAddressed')}</th><th>{t('st.table.unlistedUnaddressed')}</th></tr></thead>
-                <tbody>
-                  {data.sources.find(source => source.id === sourceId)?.fields.some(field => field.type === 'rows') ? null : null}
-                  {rowsOf(data, sourceId).map(row => (
-                    <tr key={row}>
-                      <td className="mono">{row}</td>
-                      {(['listedUnaddressed', 'unlistedAddressed', 'unlistedUnaddressed'] as const).map(cell => (
-                        <td key={cell} data-label={t(`st.table.${cell}` as const)}>
-                          <select
-                            value={part.admission?.[row]?.[cell] ?? (cell === 'listedUnaddressed' ? 'inferred' : 'ignore')}
-                            onChange={event => setPart({
-                              admission: { ...part.admission, [row]: { ...part.admission?.[row], [cell]: event.target.value } },
-                            })}
-                            aria-label={`${row} ${cell}`}
-                          >
-                            {(cell === 'unlistedAddressed' ? ['explicit', 'inferred', 'ignore'] : ['inferred', 'ignore']).map(option => (
-                              <option key={option} value={option}>{domain.admissionLabel[option] ?? option}</option>
-                            ))}
-                          </select>
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                  {!rowsOf(data, sourceId).length ? <tr><td colSpan={4} className="faint">{t('st.table.empty')}</td></tr> : null}
-                </tbody>
-              </table>
-              <div className="faint" style={{ fontSize: 11 }}>
-                {t('st.table.note')}
-              </div>
-            </div>
-          </div>
-        )}
 
-        <div className="section-title"><h3>{t('st.bots')}</h3><span className="hint">{t('st.bots.hint')}</span></div>
-        <div className="stack tight">
-          {(part.bots ?? []).map((entry, index) => (
-            <div className="row" key={index} style={{ gap: 6 }}>
-              <input value={entry.id} placeholder={t('st.bots.id')} aria-label={t('st.bots.id')} onChange={event => {
-                const bots = [...part.bots ?? []]
-                bots[index] = { ...entry, id: event.target.value }
-                setPart({ bots })
-              }} />
-              <input value={entry.name ?? ''} placeholder={t('st.bots.name')} aria-label={t('st.bots.name')} onChange={event => {
-                const bots = [...part.bots ?? []]
-                bots[index] = { ...entry, name: event.target.value }
-                setPart({ bots })
-              }} />
-              <Btn size="sm" variant="ghost" onClick={() => setPart({ bots: (part.bots ?? []).filter((_, i) => i !== index) })}>{t('st.delete')}</Btn>
+            <div className="section-label">{t('st.table')}</div>
+            <table className="admission">
+              <thead><tr><th>{t('st.table.scope')}</th><th>{t('st.table.listedUnaddressed')}</th><th>{t('st.table.unlistedAddressed')}</th><th>{t('st.table.unlistedUnaddressed')}</th></tr></thead>
+              <tbody>
+                {rowsOf(data, sourceId).map(row => (
+                  <tr key={row}>
+                    <td className="mono">{row}</td>
+                    {(['listedUnaddressed', 'unlistedAddressed', 'unlistedUnaddressed'] as const).map(cell => (
+                      <td key={cell} data-label={t(`st.table.${cell}` as const)}>
+                        <select
+                          value={part.admission?.[row]?.[cell] ?? (cell === 'listedUnaddressed' ? 'inferred' : 'ignore')}
+                          onChange={event => setPart({
+                            admission: { ...part.admission, [row]: { ...part.admission?.[row], [cell]: event.target.value } },
+                          })}
+                          aria-label={`${row} ${cell}`}
+                        >
+                          {(cell === 'unlistedAddressed' ? ['explicit', 'inferred', 'ignore'] : ['inferred', 'ignore']).map(option => (
+                            <option key={option} value={option}>{domain.admissionLabel[option] ?? option}</option>
+                          ))}
+                        </select>
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+                {!rowsOf(data, sourceId).length ? <tr><td colSpan={4} className="faint">{t('st.table.empty')}</td></tr> : null}
+              </tbody>
+            </table>
+            <div className="faint" style={{ fontSize: 11, margin: '8px 0 18px' }}>{t('st.table.note')}</div>
+
+            <div className="section-label">{t('st.bots')}</div>
+            <p className="muted" style={{ fontSize: 11.5, margin: '0 0 10px' }}>{t('st.bots.hint')}</p>
+            <div className="stack tight">
+              {(part.bots ?? []).map((entry, index) => (
+                <div className="row" key={index} style={{ gap: 6 }}>
+                  <input value={entry.id} placeholder={t('st.bots.id')} aria-label={t('st.bots.id')} onChange={event => {
+                    const bots = [...part.bots ?? []]
+                    bots[index] = { ...entry, id: event.target.value }
+                    setPart({ bots })
+                  }} />
+                  <input value={entry.name ?? ''} placeholder={t('st.bots.name')} aria-label={t('st.bots.name')} onChange={event => {
+                    const bots = [...part.bots ?? []]
+                    bots[index] = { ...entry, name: event.target.value }
+                    setPart({ bots })
+                  }} />
+                  <Btn size="sm" variant="ghost" onClick={() => setPart({ bots: (part.bots ?? []).filter((_, i) => i !== index) })}>{t('st.delete')}</Btn>
+                </div>
+              ))}
+              <Btn size="sm" onClick={() => setPart({ bots: [...part.bots ?? [], { id: '', name: '' }] })}>{t('st.bots.add')}</Btn>
             </div>
-          ))}
-          <Btn size="sm" onClick={() => setPart({ bots: [...part.bots ?? [], { id: '', name: '' }] })}>{t('st.bots.add')}</Btn>
-        </div>
+          </>
+        )}
       </div>
+
       <SaveBar dirty={dirty} note={t('st.save.policy.note')} busy={busy}
         onReset={() => setValue(structuredClone(data.settings.policy))} onSave={() => void save(value)} />
-    </Card>
+    </>
   )
 }
-
-/** The three admission values, in the panel's language; the stored value stays the code the Policy reads. */
 
 const rowsOf = (data: SettingsView, sourceId: string): string[] => {
   const source = data.sources.find(item => item.id === sourceId)
@@ -580,8 +569,8 @@ function EvalForm({ data, notify, reload }: { data: SettingsView; notify: (text:
   const dirty = JSON.stringify(value) !== JSON.stringify(data.settings.eval)
   return (
     <Card>
-      <CardHead title={t('st.group.eval')} hint={t('st.eval.hint')} />
       <div className="card-body stack">
+        <p className="muted" style={{ fontSize: 12, margin: 0 }}>{t('st.eval.hint')}</p>
         <div className="field">
           <label>{t('st.eval.mode')}</label>
           <Segmented
@@ -600,17 +589,17 @@ function EvalForm({ data, notify, reload }: { data: SettingsView; notify: (text:
           </div>
         </div>
         <div className="field" style={{ maxWidth: 260 }}>
-          <label>{t('st.eval.timeout')}</label>
-          <input type="number" min={10} max={3600} value={value.timeoutSeconds}
+          <label htmlFor="eval-timeout">{t('st.eval.timeout')}</label>
+          <input id="eval-timeout" type="number" min={10} max={3600} value={value.timeoutSeconds}
             onChange={event => setValue({ ...value, timeoutSeconds: Number(event.target.value) })} />
           <div className="hint">{t('st.eval.timeout.hint')}</div>
         </div>
-        <div className="tl-note">
-          {t('st.eval.explicit')}
-        </div>
+        <div className="tl-note ok">{t('st.eval.explicit')}</div>
       </div>
-      <SaveBar dirty={dirty} note={t('st.save.eval.note')} busy={busy}
-        onReset={() => setValue(structuredClone(data.settings.eval))} onSave={() => void save(value)} />
+      <div className="card-body" style={{ paddingTop: 0 }}>
+        <SaveBar dirty={dirty} note={t('st.save.eval.note')} busy={busy}
+          onReset={() => setValue(structuredClone(data.settings.eval))} onSave={() => void save(value)} />
+      </div>
     </Card>
   )
 }
@@ -624,43 +613,42 @@ function ExecutorForm({ data, notify, reload }: { data: SettingsView; notify: (t
   const dirty = JSON.stringify(value) !== JSON.stringify(data.settings.executor)
   return (
     <Card>
-      <CardHead title={t('st.group.executor')} hint={t('st.ex.hint')} />
       <div className="card-body stack">
-        <div className="grid cols-2">
+        <p className="muted" style={{ fontSize: 12, margin: 0 }}>{t('st.ex.hint')}</p>
+        <div className="grid-form">
           <div className="field">
-            <label>{t('st.ex.slots')}</label>
-            <input type="number" min={1} max={10} value={value.maxWorkers}
+            <label htmlFor="ex-slots">{t('st.ex.slots')}</label>
+            <input id="ex-slots" type="number" min={1} max={10} value={value.maxWorkers}
               onChange={event => setValue({ ...value, maxWorkers: Number(event.target.value) })} />
             <div className="hint">{t('st.ex.slots.hint')}</div>
           </div>
           <div className="field">
-            <label>{t('st.ex.dir')}</label>
-            <input value={value.directory} placeholder={t('st.ex.dir.placeholder')}
+            <label htmlFor="ex-dir">{t('st.ex.dir')}</label>
+            <input id="ex-dir" value={value.directory} placeholder={t('st.ex.dir.placeholder')}
               onChange={event => setValue({ ...value, directory: event.target.value })} />
             <div className="hint">{t('st.ex.dir.hint')}</div>
           </div>
         </div>
         <div className="field">
-          <label>{t('st.ex.prepare')}</label>
-          <input value={value.prepare} placeholder={t('st.ex.prepare.placeholder')}
+          <label htmlFor="ex-prepare">{t('st.ex.prepare')}</label>
+          <input id="ex-prepare" value={value.prepare} placeholder={t('st.ex.prepare.placeholder')}
             onChange={event => setValue({ ...value, prepare: event.target.value })} />
           <div className="hint">{t('st.ex.prepare.hint')}</div>
         </div>
         <div className="field">
-          <label>{t('st.ex.worker')}</label>
-          <textarea value={value.workerCommand} placeholder={t('st.ex.worker.placeholder')}
+          <label htmlFor="ex-worker">{t('st.ex.worker')}</label>
+          <textarea id="ex-worker" value={value.workerCommand} placeholder={t('st.ex.worker.placeholder')}
             onChange={event => setValue({ ...value, workerCommand: event.target.value })} />
           <div className="hint">
             {t('st.ex.env')}<span className="mono">DSH_SUPERAGENT_TICKET</span>{t('st.ex.envSep')}<span className="mono">DSH_SUPERAGENT_DIR</span>{t('st.ex.envSep')}<span className="mono">INPUT</span>{t('st.ex.envNote')}
           </div>
         </div>
-        <div className="tl-note">
-          {t('st.ex.builtin')}
-          
-        </div>
+        <div className="tl-note">{t('st.ex.builtin')}</div>
       </div>
-      <SaveBar dirty={dirty} note={t('st.save.ex.note')} busy={busy}
-        onReset={() => setValue(structuredClone(data.settings.executor))} onSave={() => void save(value)} />
+      <div className="card-body" style={{ paddingTop: 0 }}>
+        <SaveBar dirty={dirty} note={t('st.save.ex.note')} busy={busy}
+          onReset={() => setValue(structuredClone(data.settings.executor))} onSave={() => void save(value)} />
+      </div>
     </Card>
   )
 }
@@ -696,15 +684,17 @@ function SourcesForm({ data, notify, reload, focus }: { data: SettingsView; noti
 
   return (
     <Card>
-      <CardHead title={t('st.group.sources')} hint={t('st.src.hint')} />
       <div className="card-body stack">
-        <Segmented value={sourceId} options={data.sources.map(item => ({ value: item.id, label: `${pick(item.title)} · ${item.id}` }))} onChange={setSourceId} />
+        <p className="muted" style={{ fontSize: 12, margin: 0 }}>{t('st.src.note')}</p>
+        <div className="row wrap">
+          <Segmented value={sourceId} options={data.sources.map(item => ({ value: item.id, label: `${pick(item.title)} · ${item.id}` }))} onChange={setSourceId} />
+        </div>
         {!source ? <Empty title={t('st.empty.sources')} /> : (
           <>
-            <div className="row spread">
-              <div>
-                <div style={{ fontWeight: 500 }}>{pick(source.title)} <span className="mono faint">{source.kind}</span></div>
-                <div className="muted" style={{ fontSize: 12 }}>{t('st.src.note')}</div>
+            <div className="row spread wrap">
+              <div className="row" style={{ gap: 8 }}>
+                <span style={{ fontWeight: 600 }}>{pick(source.title)}</span>
+                <span className="tag-mini mono">{source.kind}</span>
               </div>
               <label className="switch">
                 <input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} />
@@ -713,18 +703,18 @@ function SourcesForm({ data, notify, reload, focus }: { data: SettingsView; noti
               </label>
             </div>
             {source.problem ? <div className="tl-note err">{source.problem}</div> : null}
-            <div className="settings-grid">
+            <div className="grid-form">
               {source.fields.map(field => (
                 <FieldEditor key={field.key} field={field} value={config[field.key]} secret={source.secrets[field.key]}
                   onChange={next => setConfig(current => ({ ...current, [field.key]: next }))} />
               ))}
             </div>
+            <SaveBar dirty={dirty} note={t('st.src.saveNote', { id: sourceId })} busy={busy}
+              onReset={() => { setEnabled(stored?.enabled ?? true); setConfig({ ...(stored?.config ?? {}) }) }}
+              onSave={() => void save(block)} />
           </>
         )}
       </div>
-      <SaveBar dirty={dirty} note={t('st.src.saveNote', { id: sourceId })} busy={busy}
-        onReset={() => { setEnabled(stored?.enabled ?? true); setConfig({ ...(stored?.config ?? {}) }) }}
-        onSave={() => void save(block)} />
     </Card>
   )
 }
@@ -775,7 +765,7 @@ function FieldEditor({ field, value, onChange, secret }: {
       return (
         <div className="field">
           <label>{label}</label>
-          <div className="stack tight">
+          <div className="row wrap" style={{ gap: 14 }}>
             {columns.map(column => (
               <label className="switch" key={column.key}>
                 <input type="checkbox" checked={!!map[column.key]} onChange={event => onChange({ ...map, [column.key]: event.target.checked })} />
@@ -837,8 +827,6 @@ function FieldEditor({ field, value, onChange, secret }: {
   )
 }
 
-/* ---------------------------------------------------------------- 历史 */
-
 /* ---------------------------------------------------------------- AI 接口 */
 
 interface EndpointDraft { baseUrl: string; model: string; apiKey: string | null }
@@ -879,8 +867,9 @@ function LlmForm({ data, notify, reload }: { data: SettingsView; notify: (text: 
   }
 
   const fields = (name: 'judge' | 'worker', label: MessageKey, hint: MessageKey, view: LlmEndpointView) => (
-    <div className="stack" style={{ gap: 10 }}>
-      <div className="section-title"><h3>{t(label)}</h3><span className="hint">{t(hint)}</span></div>
+    <div className="stack" style={{ gap: 12 }}>
+      <div className="section-label">{t(label)}</div>
+      <p className="muted" style={{ fontSize: 11.5, margin: 0 }}>{t(hint)}</p>
       <div className="field" style={{ maxWidth: 460 }}>
         <label htmlFor={`llm-${name}-url`}>{t('llm.baseUrl')}</label>
         <input id={`llm-${name}-url`} value={value[name].baseUrl} placeholder="https://api.deepseek.com/v1"
@@ -916,7 +905,6 @@ function LlmForm({ data, notify, reload }: { data: SettingsView; notify: (text: 
 
   return (
     <Card>
-      <CardHead title={t('st.group.llm')} hint={t('st.group.llm.hint')} />
       <div className="card-body stack">
         <div className="tl-note">{t('llm.status', { name: data.judge.name, detail: data.judge.detail })}</div>
         {fields('judge', 'llm.judge', 'llm.judge.hint', data.settings.llm.judge)}
@@ -925,8 +913,10 @@ function LlmForm({ data, notify, reload }: { data: SettingsView; notify: (text: 
         <div className="hint">{t('llm.workerNote')}</div>
         <div className="tl-note warn">{t('llm.fallback')}</div>
       </div>
-      <SaveBar dirty={dirty} note={t('st.save.llm.note')} busy={busy}
-        onReset={() => setValue(stored)} onSave={() => void save(value)} />
+      <div className="card-body" style={{ paddingTop: 0 }}>
+        <SaveBar dirty={dirty} note={t('st.save.llm.note')} busy={busy}
+          onReset={() => setValue(stored)} onSave={() => void save(value)} />
+      </div>
     </Card>
   )
 }
@@ -944,70 +934,72 @@ function HealthPanel({ state, go, storage }: {
   const rows = health.data ?? []
   return (
     <>
-    <Card>
-      <CardHead title={t('st.group.health')} hint={t('st.group.health.hint')} right={
-        <Btn size="sm" variant="ghost" onClick={health.reload}>{t('st.health.refresh')}</Btn>
-      } />
-      <div className="card-body stack">
-        <div className="grid cols-2">
-          <div className="tl-note">
-            <div className="row spread"><span>{t('st.health.pending')}</span><b className="num">{state?.pendingEffects ?? 0}</b></div>
-            <div className="faint" style={{ fontSize: 11 }}>{t('st.health.pending.hint')}</div>
-          </div>
-          <div className={`tl-note ${state?.problems ? 'err' : ''}`}>
-            <div className="row spread"><span>{t('st.health.state')}</span>
-              <b>{state?.problems ? t('st.health.problem') : t('st.health.ok')}</b></div>
-            <div className="faint" style={{ fontSize: 11 }}>{state?.problems ? `${state.problems} ×` : t('status.okHint')}</div>
-          </div>
-        </div>
-        {health.error ? <LoadError message={health.error} onRetry={health.reload} /> : !rows.length ? <Empty title={t('st.health.empty')} /> : (
-          <div className="scroll-x">
-            <table className="rows responsive">
-              <thead><tr><th>{t('st.health.part')}</th><th>{t('st.health.owner')}</th><th>{t('st.health.state')}</th><th>{t('st.health.failures')}</th><th>{t('st.health.message')}</th><th className="right">{t('st.health.at')}</th></tr></thead>
-              <tbody>
-                {rows.map(row => {
-                  const source = row.id.startsWith('source:') ? row.id.slice('source:'.length)
-                    : row.id.startsWith('sync:') ? row.id.slice('sync:'.length) : undefined
-                  return (
-                  <tr key={row.id}>
-                    <td data-label={t('st.health.part')} className="mono">
-                      {source ? <button className="chip line" style={{ border: 0, cursor: 'pointer' }} onClick={() => go('source', source)}>{row.id}</button> : row.id}
-                    </td>
-                    <td data-label={t('st.health.owner')} className="secondary">{row.owner}</td>
-                    <td data-label={t('st.health.state')}><Chip tone={row.state === 'error' ? 'red' : 'teal'}>{row.state === 'error' ? t('st.health.problem') : t('st.health.ok')}</Chip></td>
-                    <td data-label={t('st.health.failures')} className="num">{row.failures}</td>
-                    <td data-label={t('st.health.message')} className="secondary">{row.message ?? '—'}</td>
-                    <td data-label={t('st.health.at')} className="right faint nowrap">{row.at ? fullTime(row.at) : '—'}</td>
-                  </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-    </Card>
-    <Card>
-      <CardHead title={t('st.storage.title')} hint={t('st.storage.hint')} />
-      <div className="card-body stack">
-        <div className="stat-row">
-          <div><div className="faint" style={{ fontSize: 10.5 }}>{t('st.storage.db')}</div><div className="num" style={{ fontSize: 20, fontWeight: 600 }}>{bytesLabel(storage.bytes)}</div></div>
-          <div><div className="faint" style={{ fontSize: 10.5 }}>{t('st.storage.wal')}</div><div className="num" style={{ fontSize: 20, fontWeight: 600 }}>{bytesLabel(storage.walBytes)}</div></div>
-          <div><div className="faint" style={{ fontSize: 10.5 }}>{t('st.storage.shm')}</div><div className="num" style={{ fontSize: 20, fontWeight: 600 }}>{bytesLabel(storage.shmBytes)}</div></div>
-        </div>
-        <div className="grid cols-3">
-          {([
-            ['triggers', 'st.storage.triggers'], ['threads', 'st.storage.threads'], ['tickets', 'st.storage.tickets'],
-            ['decisions', 'st.storage.decisions'], ['events', 'st.storage.events'], ['receipts', 'st.storage.receipts'],
-          ] as const).map(([key, label]) => (
-            <div key={key} className="row spread" style={{ fontSize: 11.5 }}>
-              <span className="muted">{t(label)}</span><b className="num">{storage.counts[key]}</b>
+      <Card>
+        <CardHead title={t('st.health.table')} hint={t('st.group.health.hint')} right={
+          <Btn size="sm" variant="ghost" onClick={health.reload}>{t('st.health.refresh')}</Btn>
+        } />
+        <div className="card-body stack">
+          <div className="grid-form">
+            <div className="tl-note">
+              <div className="row spread"><span>{t('st.health.pending')}</span><b className="num">{state?.pendingEffects ?? 0}</b></div>
+              <div className="faint" style={{ fontSize: 11 }}>{t('st.health.pending.hint')}</div>
             </div>
-          ))}
+            <div className={`tl-note ${state?.problems ? 'err' : 'ok'}`}>
+              <div className="row spread"><span>{t('st.health.state')}</span>
+                <b>{state?.problems ? t('st.health.problem') : t('st.health.ok')}</b></div>
+              <div className="faint" style={{ fontSize: 11 }}>{state?.problems ? `${state.problems} ×` : t('status.okHint')}</div>
+            </div>
+          </div>
+          {health.error ? <LoadError message={health.error} onRetry={health.reload} /> : !rows.length ? <Empty title={t('st.health.empty')} /> : (
+            <div className="scroll-x">
+              <table className="rows responsive">
+                <thead><tr><th>{t('st.health.part')}</th><th>{t('st.health.owner')}</th><th>{t('st.health.state')}</th><th>{t('st.health.failures')}</th><th>{t('st.health.message')}</th><th className="right">{t('st.health.at')}</th></tr></thead>
+                <tbody>
+                  {rows.map(row => {
+                    const source = row.id.startsWith('source:') ? row.id.slice('source:'.length)
+                      : row.id.startsWith('sync:') ? row.id.slice('sync:'.length) : undefined
+                    return (
+                      <tr key={row.id}>
+                        <td data-label={t('st.health.part')} className="mono">
+                          {source ? <button type="button" className="text-link mono" onClick={() => go('source', source)}>{row.id}</button> : row.id}
+                        </td>
+                        <td data-label={t('st.health.owner')} className="muted">{row.owner}</td>
+                        <td data-label={t('st.health.state')}>
+                          <span className={`tag-mini ${row.state === 'error' ? 'signal' : 'teal'}`}>{row.state === 'error' ? t('st.health.problem') : t('st.health.ok')}</span>
+                        </td>
+                        <td data-label={t('st.health.failures')} className="num">{row.failures}</td>
+                        <td data-label={t('st.health.message')} className="muted">{row.message ?? '—'}</td>
+                        <td data-label={t('st.health.at')} className="right faint nowrap">{row.at ? fullTime(row.at) : '—'}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
-        <div className="faint mono truncate" style={{ fontSize: 10.5 }} title={storage.file}>{storage.file}</div>
-      </div>
-    </Card>
+      </Card>
+      <Card>
+        <CardHead title={t('st.storage.title')} hint={t('st.storage.hint')} />
+        <div className="card-body stack">
+          <div className="stat-row">
+            <div className="stat"><span className="k">{t('st.storage.db')}</span><span className="v">{bytesLabel(storage.bytes)}</span></div>
+            <div className="stat"><span className="k">{t('st.storage.wal')}</span><span className="v">{bytesLabel(storage.walBytes)}</span></div>
+            <div className="stat"><span className="k">{t('st.storage.shm')}</span><span className="v">{bytesLabel(storage.shmBytes)}</span></div>
+          </div>
+          <div className="grid-form">
+            {([
+              ['triggers', 'st.storage.triggers'], ['threads', 'st.storage.threads'], ['tickets', 'st.storage.tickets'],
+              ['decisions', 'st.storage.decisions'], ['events', 'st.storage.events'], ['receipts', 'st.storage.receipts'],
+            ] as const).map(([key, label]) => (
+              <div key={key} className="row spread" style={{ fontSize: 11.5 }}>
+                <span className="muted">{t(label)}</span><b className="num">{storage.counts[key]}</b>
+              </div>
+            ))}
+          </div>
+          <div className="faint mono truncate" style={{ fontSize: 10.5 }} title={storage.file}>{storage.file}</div>
+        </div>
+      </Card>
     </>
   )
 }
@@ -1034,56 +1026,57 @@ function History({ notify, reload }: { notify: (text: string, error?: boolean) =
   }
   return (
     <>
-    <Card>
-      <CardHead title={t('st.group.history')} hint={t('st.history.hint')} />
-      <div className="card-body row wrap spread">
-        <div>
-          <div style={{ fontWeight: 500 }}>{t('st.backup.title')}</div>
-          <div className="muted" style={{ fontSize: 11.5, maxWidth: 520 }}>{t('st.backup.hint')}</div>
-        </div>
-        <span className="row wrap" style={{ gap: 6 }}>
-          <a className="btn sm" href={api.projectUrl('/api/backup')} download>{t('st.backup.download')}</a>
-          <a className="btn sm" href={api.projectUrl('/api/backup?full=1')} download>{t('st.backup.full')}</a>
-        </span>
-      </div>
-      <div className="card-body" style={{ paddingTop: 0, borderTop: 0 }}>
-        <span className="faint" style={{ fontSize: 11 }}>{t('st.backup.fullHint')}</span>
-      </div>
-      <div className="card-body row wrap spread" style={{ borderTop: '1px solid var(--line)' }}>
-        <div>
-          <div style={{ fontWeight: 500 }}>{t('st.prune.title')}</div>
-          <div className="muted" style={{ fontSize: 11.5, maxWidth: 520 }}>{t('st.prune.hint')}</div>
-        </div>
-        <div className="row" style={{ gap: 6 }}>
-          <input type="number" min={1} max={3650} value={days} onChange={event => setDays(event.target.value)}
-            aria-label={t('st.prune.days')} style={{ width: 76 }} />
-          <Btn size="sm" variant="danger" disabled={pruning} onClick={() => setConfirmPrune(true)}>{t('st.prune.action')}</Btn>
-        </div>
-      </div>
-      <div className="card-body" style={{ borderTop: '1px solid var(--line)' }}>
-        {!history.data?.length ? <Empty title={t('st.history.empty')} /> : (
-          <div className="history">
-            {history.data.map(row => (
-              <div className="h" key={row.revision}>
-                <span className="mono faint" style={{ width: 44 }}>#{row.revision}</span>
-                <Chip tone="line">{row.origin}</Chip>
-                <span style={{ flex: 1 }}>{row.summary}</span>
-                <span className="faint" title={fullTime(row.at)}>{ago(row.at, t)}</span>
-              </div>
-            ))}
+      <Card>
+        <CardHead title={t('st.backup.title')} hint={t('st.history.hint')} />
+        <div className="card-body stack">
+          <p className="muted" style={{ fontSize: 11.5, margin: 0, maxWidth: 620 }}>{t('st.backup.hint')}</p>
+          <div className="row wrap" style={{ gap: 6 }}>
+            <a className="btn sm" href={api.projectUrl('/api/backup')} download>{t('st.backup.download')}</a>
+            <a className="btn sm" href={api.projectUrl('/api/backup?full=1')} download>{t('st.backup.full')}</a>
           </div>
-        )}
-      </div>
-    </Card>
-    <Confirm
-      open={confirmPrune}
-      danger
-      title={t('st.prune.confirm.title')}
-      body={t('st.prune.confirm.body', { days })}
-      confirmLabel={t('st.prune.confirm')}
-      onCancel={() => setConfirmPrune(false)}
-      onConfirm={() => void prune()}
-    />
+          <span className="faint" style={{ fontSize: 11 }}>{t('st.backup.fullHint')}</span>
+          <div className="sep" />
+          <div className="row spread wrap" style={{ gap: 12 }}>
+            <div>
+              <div style={{ fontWeight: 600 }}>{t('st.prune.title')}</div>
+              <div className="muted" style={{ fontSize: 11.5, maxWidth: 520 }}>{t('st.prune.hint')}</div>
+            </div>
+            <div className="row" style={{ gap: 6 }}>
+              <input type="number" min={1} max={3650} value={days} onChange={event => setDays(event.target.value)}
+                aria-label={t('st.prune.days')} style={{ width: 80 }} />
+              <Btn size="sm" variant="ghost-danger" disabled={pruning} onClick={() => setConfirmPrune(true)}>{t('st.prune.action')}</Btn>
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      <Card>
+        <CardHead title={t('st.group.history')} hint={t('st.history.hint')} />
+        <div className="card-body">
+          {!history.data?.length ? <Empty title={t('st.history.empty')} /> : (
+            <div className="history">
+              {history.data.map(row => (
+                <div className="h" key={row.revision}>
+                  <span className="mono faint" style={{ width: 44 }}>#{row.revision}</span>
+                  <span className="tag-mini">{row.origin}</span>
+                  <span style={{ flex: 1 }}>{row.summary}</span>
+                  <span className="faint" title={fullTime(row.at)}>{ago(row.at, t)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </Card>
+
+      <Confirm
+        open={confirmPrune}
+        danger
+        title={t('st.prune.confirm.title')}
+        body={t('st.prune.confirm.body', { days })}
+        confirmLabel={t('st.prune.confirm')}
+        onCancel={() => setConfirmPrune(false)}
+        onConfirm={() => void prune()}
+      />
     </>
   )
 }

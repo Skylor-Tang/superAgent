@@ -1,28 +1,37 @@
 /**
- * The panel shell: navigation, a merged top bar, search, and the page on screen.
+ * The panel shell: navigation, the global status bar, search, and the page on screen.
  *
- * Six destinations, in the order a supervisor asks the questions: what needs me, where did it come from, what was
- * decided, what is it doing, how is it configured.
+ * Seven destinations, grouped by the three questions a supervisor asks: what needs me, where did it come from, how is it
+ * configured. The group label is itself a map, and a count of zero stays silent.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { activeProject, api, setProject, useQuery, useToast } from './api.ts'
 import type { ProjectsView, State } from './types.ts'
-import { Btn, Confirm, Icon, Modal, ago, copyText } from './ui.tsx'
+import { BrandMark, Btn, Confirm, Icon, Modal, ago, copyText } from './ui.tsx'
 import { useLocale, LANGUAGE_NAME } from './locale.tsx'
 import type { MessageKey } from './locales/zh.ts'
 import { ConversationsPage, EvaluationPage, ExecutionPage, OverviewPage, SettingsPage, SourcePage, TriggerPage } from './pages/index.ts'
 import type { PageId, PageProps } from './page.ts'
 import { hasDirtyDraft } from './dirty.ts'
 
+type NavGroup = 'action' | 'trace' | 'system'
+
 const PAGES = [
-  { id: 'overview', glyph: 'overview', label: 'nav.overview', lede: 'nav.overview.lede' },
-  { id: 'conversations', glyph: 'source', label: 'nav.conversations', lede: 'nav.conversations.lede' },
-  { id: 'source', glyph: 'source', label: 'nav.source', lede: 'nav.source.lede' },
-  { id: 'trigger', glyph: 'trigger', label: 'nav.trigger', lede: 'nav.trigger.lede' },
-  { id: 'eval', glyph: 'eval', label: 'nav.eval', lede: 'nav.eval.lede' },
-  { id: 'execution', glyph: 'execution', label: 'nav.execution', lede: 'nav.execution.lede' },
-  { id: 'settings', glyph: 'settings', label: 'nav.settings', lede: 'nav.settings.lede' },
-] as const satisfies readonly { id: PageId; glyph: string; label: MessageKey; lede: MessageKey }[]
+  { id: 'overview', group: 'action', glyph: 'overview', label: 'nav.overview', lede: 'nav.overview.lede' },
+  { id: 'execution', group: 'action', glyph: 'execution', label: 'nav.execution', lede: 'nav.execution.lede' },
+  { id: 'conversations', group: 'trace', glyph: 'conversations', label: 'nav.conversations', lede: 'nav.conversations.lede' },
+  { id: 'source', group: 'trace', glyph: 'source', label: 'nav.source', lede: 'nav.source.lede' },
+  { id: 'trigger', group: 'trace', glyph: 'trigger', label: 'nav.trigger', lede: 'nav.trigger.lede' },
+  { id: 'eval', group: 'trace', glyph: 'eval', label: 'nav.eval', lede: 'nav.eval.lede' },
+  { id: 'settings', group: 'system', glyph: 'settings', label: 'nav.settings', lede: 'nav.settings.lede' },
+] as const satisfies readonly { id: PageId; group: NavGroup; glyph: string; label: MessageKey; lede: MessageKey }[]
+
+/** The three questions, in the order they are asked: act first, trace second, configure last. */
+const GROUPS: { id: NavGroup; label: MessageKey }[] = [
+  { id: 'action', label: 'nav.group.action' },
+  { id: 'trace', label: 'nav.group.trace' },
+  { id: 'system', label: 'nav.group.system' },
+]
 
 /** Wrap the parts of a search result that match the query, so scanning a long list starts at the hit. */
 function Highlight({ text, needle }: { text: string; needle: string }) {
@@ -249,275 +258,289 @@ export function App() {
     ...route.param ? { param: route.param } : {},
   }
 
+  const project = projects.data?.projects.find(item => item.id === projectId)
+
   return (
     <>
       <a className="skip-link" href="#main-content" onClick={event => { event.preventDefault(); document.getElementById('main-content')?.focus() }}>{t('app.skip')}</a>
       <div className="shell">
-      <aside className="rail">
-        <div className="rail-mark">
-          <div className="name"><span className="mark-full">{t('app.mark')}</span><span className="mark-short">SA</span></div>
-          <div className="sub">{t('app.sub')}</div>
-        </div>
-        <nav className="rail-nav" aria-label={t('app.nav')}>
-          {PAGES.map(item => (
-            <button type="button" key={item.id} className="nav-item" title={t(item.label)} aria-label={t(item.label)} aria-current={route.page === item.id ? 'page' : undefined} onClick={() => go(item.id)}>
-              <Icon name={item.glyph} size={16} className="nav-glyph" />
-              <span className="nav-label">{t(item.label)}</span>
-              {navCount[item.id] ? <span className="nav-hint num">{navCount[item.id]}</span> : null}
-            </button>
-          ))}
-        </nav>
-        <div className="rail-foot">
-          <div className="row spread">
-            <span>{t('rail.policyVersion')}</span>
-            <code>{state.data?.policyVersion.slice(0, 8) ?? '…'}</code>
+        <aside className="rail">
+          <div className="rail-brand">
+            <BrandMark className="brand-mark" />
+            <div className="brand-words"><strong>{t('app.mark')}</strong><span>{t('app.sub')}</span></div>
           </div>
-          <div className="row spread">
-            <span>{t('rail.judge')}</span>
-            <code>{state.data?.judge.name ?? '…'}</code>
-          </div>
-          <div className="row spread">
-            <span>{t('rail.pendingEffects')}</span>
-            <code className="num">{state.data?.pendingEffects ?? 0}</code>
-          </div>
-          <button type="button" className="nav-item" title={t('app.language')} aria-label={t('app.language')} onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}>
-            <Icon name="globe" size={14} className="nav-glyph" />
-            <span className="nav-label">{LANGUAGE_NAME[lang === 'zh' ? 'en' : 'zh']}</span>
-          </button>
-          <button type="button" className="nav-item" title={t('help.shortcut')} aria-label={t('help.shortcut')}
-            onClick={() => setHelp(true)}>
-            <Icon name="help" size={14} className="nav-glyph" />
-            <span className="nav-label">{t('help.shortcut')}</span>
-          </button>
-        </div>
-      </aside>
-
-      <div className="main">
-        <header className="topbar">
-          <h1>{t(page.label)}</h1>
-          <span className="lede">{t(page.lede)}</span>
-          <span className="topbar-spacer" />
 
           {projects.data && projects.data.projects.length > 1 ? (
-            <label className="project-switch" title={t('project.switch')}>
-              <span className="project-switch-label">{t('project.switch')}</span>
-              <select value={projectId} onChange={event => switchProject(event.target.value)} aria-label={t('project.switch')}>
-                {projects.data.projects.map(project => (
-                  <option key={project.id} value={project.id}>
-                    {project.name}{project.needsPerson ? ` · ${project.needsPerson}` : ''}
+            <div className="rail-project">
+              <label className="sr" htmlFor="project-switch">{t('project.switch')}</label>
+              <select id="project-switch" className="project-btn" value={projectId} onChange={event => switchProject(event.target.value)}>
+                {projects.data.projects.map(item => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}{item.needsPerson ? ` · ${item.needsPerson}` : ''}
                   </option>
                 ))}
               </select>
-            </label>
+            </div>
+          ) : project ? (
+            <div className="rail-project">
+              <button type="button" className="project-btn" title={project.root}>
+                <span className="project-glyph" aria-hidden="true" />
+                <span className="project-text"><b className="truncate">{project.name}</b><small className="truncate">{project.root}</small></span>
+              </button>
+            </div>
           ) : null}
 
-          <div className="search" ref={searchBox}>
-            <Icon name="search" size={14} className="glyph" />
-            <input
-              value={query}
-              onChange={event => setQuery(event.target.value)}
-              onFocus={() => setSearchFocus(true)}
-              type="search"
-              placeholder={t('search.placeholder')}
-              aria-label={t('search.aria')}
-              aria-keyshortcuts="/ Control+K Meta+K"
-              title={t('search.shortcut')}
-              aria-expanded={searchOpen}
-              aria-controls="search-results"
-              onKeyDown={event => {
-                if (event.key === 'Escape') { setQuery(''); setSearchFocus(false); return }
-                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                  const buttons = Array.from(searchBox.current?.querySelectorAll<HTMLButtonElement>('.search-pop button') ?? [])
-                  if (!buttons.length) return
-                  event.preventDefault()
-                  const current = buttons.indexOf(document.activeElement as HTMLButtonElement)
-                  const next = event.key === 'ArrowDown'
-                    ? (current < 0 ? 0 : Math.min(buttons.length - 1, current + 1))
-                    : (current < 0 ? buttons.length - 1 : Math.max(0, current - 1))
-                  buttons[next]?.focus()
-                  return
-                }
-                if (event.key !== 'Enter') return
-                if (search.data?.tickets[0]) searchGo('execution', search.data.tickets[0].id)
-                else if (search.data?.decisions[0]) searchGo('eval', search.data.decisions[0].id)
-                else if (search.data?.threads[0]) searchGo('trigger', search.data.threads[0].key)
-                else if (search.data?.triggers[0]) searchGo('trigger', search.data.triggers[0].threadKey)
-              }}
-            />
-            {query ? null : <kbd className="search-key" aria-hidden="true">/</kbd>}
-            {searchOpen ? (
-              <div className="search-pop" id="search-results" role="region" aria-label={t('search.aria')}
-                onKeyDown={event => {
-                  if (event.key === 'Escape') {
-                    setQuery('')
-                    setSearchFocus(false)
-                    searchBox.current?.querySelector<HTMLInputElement>('input')?.focus()
-                    return
-                  }
-                  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-                  const buttons = Array.from(searchBox.current?.querySelectorAll<HTMLButtonElement>('.search-pop button') ?? [])
-                  if (!buttons.length) return
-                  event.preventDefault()
-                  const current = buttons.indexOf(document.activeElement as HTMLButtonElement)
-                  const next = event.key === 'ArrowDown'
-                    ? (current < 0 ? 0 : Math.min(buttons.length - 1, current + 1))
-                    : (current < 0 ? buttons.length - 1 : Math.max(0, current - 1))
-                  buttons[next]?.focus()
-                }}>
-                {!query.trim() ? (
-                  <>
-                    <div className="search-recent-head">
-                      <h4>{t('search.recent')}</h4>
-                      {recent.length ? (
-                        <button type="button" className="search-clear" onClick={clearRecent}>{t('search.recent.clear')}</button>
-                      ) : null}
-                    </div>
-                    {recent.length ? recent.map(item => (
-                      <button type="button" key={item} onClick={() => setQuery(item)}>
-                        <div className="truncate">{item}</div>
-                      </button>
-                    )) : <div className="empty">{t('search.recent.empty')}</div>}
-                  </>
-                ) : search.data ? (
-                  <>
-                {search.data.tickets.length ? (
-                  <>
-                    <h4>{t('search.tickets')}</h4>
-                    {search.data.tickets.map(ticket => (
-                      <button type="button" key={ticket.id} onClick={() => searchGo('execution', ticket.id)}>
-                        <div><Highlight text={ticket.title} needle={query} /></div>
-                        <div className="sub mono">{ticket.id.slice(0, 10)} · {ago(ticket.updatedAt, t)}</div>
-                      </button>
-                    ))}
-                  </>
-                ) : null}
-                {search.data.decisions.length ? (
-                  <>
-                    <h4>{t('search.decisions')}</h4>
-                    {search.data.decisions.map(decision => {
-                      const needle = query.trim().toLowerCase()
-                      const context = decision.audit?.intentEvidence?.toLowerCase().includes(needle)
-                        ? decision.audit.intentEvidence
-                        : decision.audit?.ruleAssessments?.find(rule => rule.reason.toLowerCase().includes(needle))?.reason
-                      return (
-                        <button type="button" key={decision.id} onClick={() => searchGo('eval', decision.id)}>
-                          <div className="truncate"><Highlight text={decision.reason} needle={query} /></div>
-                          {context ? <div className="sub truncate"><Highlight text={context} needle={query} /></div> : null}
-                          <div className="sub mono">{decision.threadLabel} · {decision.reasonCodes.join(', ')}</div>
-                        </button>
-                      )
-                    })}
-                  </>
-                ) : null}
-                {search.data.threads.length ? (
-                  <>
-                    <h4>{t('search.threads')}</h4>
-                    {search.data.threads.map(thread => (
-                      <button type="button" key={thread.key} onClick={() => searchGo('trigger', thread.key)}>
-                        <div><Highlight text={thread.label} needle={query} /></div>
-                        <div className="sub mono">{thread.key}</div>
-                      </button>
-                    ))}
-                  </>
-                ) : null}
-                {search.data.triggers.length ? (
-                  <>
-                    <h4>{t('search.triggers')}</h4>
-                    {search.data.triggers.map(trigger => (
-                      <button type="button" key={trigger.id} onClick={() => searchGo('trigger', trigger.threadKey)}>
-                        <div className="truncate"><Highlight text={trigger.text} needle={query} /></div>
-                        <div className="sub">{trigger.actor} · {ago(trigger.at, t)}</div>
-                      </button>
-                    ))}
-                  </>
-                ) : null}
-                {!search.data.tickets.length && !search.data.threads.length && !search.data.triggers.length && !search.data.decisions.length
-                  ? <div className="empty">{t('search.empty')}</div> : null}
-                  </>
+          <nav className="rail-nav" aria-label={t('app.nav')}>
+            {GROUPS.map(group => (
+              <div className="nav-group" key={group.id}>
+                <div className="nav-group-label">{t(group.label)}</div>
+                {PAGES.filter(item => item.group === group.id).map(item => (
+                  <button type="button" key={item.id} className="nav-item" title={t(item.label)} aria-label={t(item.label)}
+                    aria-current={route.page === item.id ? 'page' : undefined} onClick={() => go(item.id)}>
+                    <Icon name={item.glyph} size={16} className="nav-ico" />
+                    <span className="nav-label">{t(item.label)}</span>
+                    {navCount[item.id]
+                      ? <span className={`nav-badge ${item.id === 'overview' ? 'signal' : ''}`}>{navCount[item.id]}</span>
+                      : null}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </nav>
+
+          <div className="rail-foot">
+            <div className="rail-meta"><span>{t('rail.policyVersion')}</span><code>{state.data?.policyVersion.slice(0, 8) ?? '…'}</code></div>
+            <div className="rail-meta"><span>{t('rail.judge')}</span><code className="truncate">{state.data?.judge.name ?? '…'}</code></div>
+            <div className="rail-meta"><span>{t('rail.pendingEffects')}</span><code className="num">{state.data?.pendingEffects ?? 0}</code></div>
+            <div className="rail-tools">
+              <button type="button" className="rail-tool" title={t('app.language')} aria-label={t('app.language')} onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}>
+                <Icon name="globe" size={12} /><span>{LANGUAGE_NAME[lang === 'zh' ? 'en' : 'zh']}</span>
+              </button>
+              <button type="button" className="rail-tool" title={t('help.shortcut')} aria-label={t('help.shortcut')} onClick={() => setHelp(true)}>
+                <Icon name="help" size={12} /><span>{t('help.shortcut')}</span>
+              </button>
+            </div>
+          </div>
+        </aside>
+
+        <div className="main">
+          <header className="topbar">
+            <div className="page-heading">
+              <h1>{t(page.label)}</h1>
+              <span className="lede-text">{t(page.lede)}</span>
+            </div>
+            <span className="topbar-spacer" />
+
+            <div className="top-actions">
+              <div className="search" ref={searchBox}>
+                <Icon name="search" size={14} />
+                <input
+                  value={query}
+                  onChange={event => setQuery(event.target.value)}
+                  onFocus={() => setSearchFocus(true)}
+                  type="search"
+                  placeholder={t('search.placeholder')}
+                  aria-label={t('search.aria')}
+                  aria-keyshortcuts="/ Control+K Meta+K"
+                  title={t('search.shortcut')}
+                  aria-expanded={searchOpen}
+                  aria-controls="search-results"
+                  onKeyDown={event => {
+                    if (event.key === 'Escape') { setQuery(''); setSearchFocus(false); return }
+                    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                      const buttons = Array.from(searchBox.current?.querySelectorAll<HTMLButtonElement>('.search-pop button') ?? [])
+                      if (!buttons.length) return
+                      event.preventDefault()
+                      const current = buttons.indexOf(document.activeElement as HTMLButtonElement)
+                      const next = event.key === 'ArrowDown'
+                        ? (current < 0 ? 0 : Math.min(buttons.length - 1, current + 1))
+                        : (current < 0 ? buttons.length - 1 : Math.max(0, current - 1))
+                      buttons[next]?.focus()
+                      return
+                    }
+                    if (event.key !== 'Enter') return
+                    if (search.data?.tickets[0]) searchGo('execution', search.data.tickets[0].id)
+                    else if (search.data?.decisions[0]) searchGo('eval', search.data.decisions[0].id)
+                    else if (search.data?.threads[0]) searchGo('trigger', search.data.threads[0].key)
+                    else if (search.data?.triggers[0]) searchGo('trigger', search.data.triggers[0].threadKey)
+                  }}
+                />
+                {query ? null : <kbd aria-hidden="true">/</kbd>}
+                {searchOpen ? (
+                  <div className="search-pop" id="search-results" role="region" aria-label={t('search.aria')}
+                    onKeyDown={event => {
+                      if (event.key === 'Escape') {
+                        setQuery('')
+                        setSearchFocus(false)
+                        searchBox.current?.querySelector<HTMLInputElement>('input')?.focus()
+                        return
+                      }
+                      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+                      const buttons = Array.from(searchBox.current?.querySelectorAll<HTMLButtonElement>('.search-pop button') ?? [])
+                      if (!buttons.length) return
+                      event.preventDefault()
+                      const current = buttons.indexOf(document.activeElement as HTMLButtonElement)
+                      const next = event.key === 'ArrowDown'
+                        ? (current < 0 ? 0 : Math.min(buttons.length - 1, current + 1))
+                        : (current < 0 ? buttons.length - 1 : Math.max(0, current - 1))
+                      buttons[next]?.focus()
+                    }}>
+                    {!query.trim() ? (
+                      <>
+                        <div className="search-recent-head">
+                          <h4>{t('search.recent')}</h4>
+                          {recent.length ? (
+                            <button type="button" className="search-clear" onClick={clearRecent}>{t('search.recent.clear')}</button>
+                          ) : null}
+                        </div>
+                        {recent.length ? recent.map(item => (
+                          <button type="button" key={item} onClick={() => setQuery(item)}>
+                            <div className="truncate">{item}</div>
+                          </button>
+                        )) : <div className="empty">{t('search.recent.empty')}</div>}
+                      </>
+                    ) : search.data ? (
+                      <>
+                        {search.data.tickets.length ? (
+                          <>
+                            <h4>{t('search.tickets')}</h4>
+                            {search.data.tickets.map(ticket => (
+                              <button type="button" key={ticket.id} onClick={() => searchGo('execution', ticket.id)}>
+                                <div><Highlight text={ticket.title} needle={query} /></div>
+                                <div className="sub mono">{ticket.id.slice(0, 10)} · {ago(ticket.updatedAt, t)}</div>
+                              </button>
+                            ))}
+                          </>
+                        ) : null}
+                        {search.data.decisions.length ? (
+                          <>
+                            <h4>{t('search.decisions')}</h4>
+                            {search.data.decisions.map(decision => {
+                              const needle = query.trim().toLowerCase()
+                              const context = decision.audit?.intentEvidence?.toLowerCase().includes(needle)
+                                ? decision.audit.intentEvidence
+                                : decision.audit?.ruleAssessments?.find(rule => rule.reason.toLowerCase().includes(needle))?.reason
+                              return (
+                                <button type="button" key={decision.id} onClick={() => searchGo('eval', decision.id)}>
+                                  <div className="truncate"><Highlight text={decision.reason} needle={query} /></div>
+                                  {context ? <div className="sub truncate"><Highlight text={context} needle={query} /></div> : null}
+                                  <div className="sub mono">{decision.threadLabel} · {decision.reasonCodes.join(', ')}</div>
+                                </button>
+                              )
+                            })}
+                          </>
+                        ) : null}
+                        {search.data.threads.length ? (
+                          <>
+                            <h4>{t('search.threads')}</h4>
+                            {search.data.threads.map(thread => (
+                              <button type="button" key={thread.key} onClick={() => searchGo('trigger', thread.key)}>
+                                <div><Highlight text={thread.label} needle={query} /></div>
+                                <div className="sub mono">{thread.key}</div>
+                              </button>
+                            ))}
+                          </>
+                        ) : null}
+                        {search.data.triggers.length ? (
+                          <>
+                            <h4>{t('search.triggers')}</h4>
+                            {search.data.triggers.map(trigger => (
+                              <button type="button" key={trigger.id} onClick={() => searchGo('trigger', trigger.threadKey)}>
+                                <div className="truncate"><Highlight text={trigger.text} needle={query} /></div>
+                                <div className="sub">{trigger.actor} · {ago(trigger.at, t)}</div>
+                              </button>
+                            ))}
+                          </>
+                        ) : null}
+                        {!search.data.tickets.length && !search.data.threads.length && !search.data.triggers.length && !search.data.decisions.length
+                          ? <div className="empty">{t('search.empty')}</div> : null}
+                      </>
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
-            ) : null}
-          </div>
-          <button type="button" className="pill quiet clickable copy-link" title={t('app.copyLink')} aria-label={t('app.copyLink')}
-            onClick={() => void copyLink()}>
-            <Icon name="copy" size={12} />
-            <span className="copy-label">{t('app.copyLink')}</span>
-          </button>
 
-          {state.data ? (
-            <>
-              <button type="button" className={`pill status-running clickable ${state.data.paused ? 'warn' : 'quiet'}`} title={t('status.pausedHint')}
-                aria-pressed={state.data.paused} onClick={() => void togglePause()}>
-                <Icon name={state.data.paused ? 'play' : 'pause'} size={12} />
-                {state.data.paused ? t('status.paused') : t('status.running')}
-              </button>
-              <button type="button" className="pill status-mode quiet clickable" title={t('status.modeHint')}
-                onClick={() => go('settings', 'eval')}>
-                {t('status.mode')} <b>{state.data.mode}</b>
-              </button>
-              <button type="button" className={`pill status-health ${problems ? 'warn' : 'ok'} clickable`} onClick={() => go('settings', 'health')}
-                title={problems ? t('status.problemsHint') : t('status.okHint')}>
-                <span className={`dot ${problems ? 'error' : 'working'}`} />
-                {problems ? t('status.problems', { count: problems }) : t('status.ok')}
-              </button>
-            </>
+              {state.data ? (
+                <>
+                  <button type="button" className="chip clickable mode-chip" title={t('status.modeHint')} onClick={() => go('settings', 'eval')}>
+                    <span className="mini-dot amber" aria-hidden="true" />{t('status.mode')} <b>{state.data.mode}</b>
+                  </button>
+                  <button type="button" className={`chip clickable ${problems ? 'warn' : 'ok'}`}
+                    title={problems ? t('status.problemsHint') : t('status.okHint')} onClick={() => go('settings', 'health')}>
+                    <span className={`mini-dot ${problems ? 'red' : 'teal'}`} aria-hidden="true" />
+                    {problems ? t('status.problems', { count: problems }) : t('status.ok')}
+                  </button>
+                  <button type="button" className="btn-solid" title={t('status.pausedHint')} aria-pressed={state.data.paused}
+                    onClick={() => void togglePause()}>
+                    <Icon name={state.data.paused ? 'play' : 'pause'} size={12} />
+                    {state.data.paused ? t('ex.resume') : t('ex.pause')}
+                  </button>
+                  <button type="button" className="icon-btn" title={t('app.copyLink')} aria-label={t('app.copyLink')} onClick={() => void copyLink()}>
+                    <Icon name="copy" size={13} />
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="icon-btn" title={t('app.copyLink')} aria-label={t('app.copyLink')} onClick={() => void copyLink()}>
+                  <Icon name="copy" size={13} />
+                </button>
+              )}
+            </div>
+          </header>
+
+          {state.data?.paused ? (
+            <div className="pause-banner" role="status">
+              <Icon name="pause" size={14} />
+              <span>{t('status.pausedBanner')}</span>
+              <Btn size="sm" variant="primary" onClick={() => void togglePause()}>{t('ex.resume')}</Btn>
+            </div>
           ) : null}
-        </header>
+          <main className="canvas" id="main-content" tabIndex={-1}>
+            <div className="canvas-inner">
+              {route.page === 'overview' ? <OverviewPage {...shared} /> : null}
+              {route.page === 'conversations' ? <ConversationsPage {...shared} /> : null}
+              {route.page === 'source' ? <SourcePage {...shared} /> : null}
+              {route.page === 'trigger' ? <TriggerPage {...shared} /> : null}
+              {route.page === 'eval' ? <EvaluationPage {...shared} /> : null}
+              {route.page === 'execution' ? <ExecutionPage {...shared} /> : null}
+              {route.page === 'settings' ? <SettingsPage {...shared} /> : null}
+            </div>
+          </main>
+        </div>
 
-        {state.data?.paused ? (
-          <div className="pause-banner" role="status">
-            <Icon name="pause" size={14} />
-            <span>{t('status.pausedBanner')}</span>
-            <Btn size="sm" variant="primary" onClick={() => void togglePause()}>{t('ex.resume')}</Btn>
+        {toast ? <div className={`toast ${toast.error ? 'error' : ''}`} role={toast.error ? 'alert' : 'status'} aria-live={toast.error ? 'assertive' : 'polite'}>{toast.text}</div> : null}
+        {state.error ? (
+          <div className="toast error" role="alert" aria-live="assertive">
+            {t('offline')}：{state.error}
+            <button type="button" className="btn sm quiet" style={{ color: 'inherit', marginLeft: 8 }} onClick={state.reload}>{t('retry')}</button>
           </div>
         ) : null}
-        <main className="content" id="main-content" tabIndex={-1}>
-          <div className="content-inner">
-            {route.page === 'overview' ? <OverviewPage {...shared} /> : null}
-            {route.page === 'conversations' ? <ConversationsPage {...shared} /> : null}
-            {route.page === 'source' ? <SourcePage {...shared} /> : null}
-            {route.page === 'trigger' ? <TriggerPage {...shared} /> : null}
-            {route.page === 'eval' ? <EvaluationPage {...shared} /> : null}
-            {route.page === 'execution' ? <ExecutionPage {...shared} /> : null}
-            {route.page === 'settings' ? <SettingsPage {...shared} /> : null}
-          </div>
-        </main>
-      </div>
-
-      {toast ? <div className={`toast ${toast.error ? 'error' : ''}`} role={toast.error ? 'alert' : 'status'} aria-live={toast.error ? 'assertive' : 'polite'}>{toast.text}</div> : null}
-      {state.error ? (
-        <div className="toast error" role="alert" aria-live="assertive">
-          {t('offline')}：{state.error}
-          <button type="button" className="btn sm ghost" style={{ color: 'inherit', marginLeft: 8 }} onClick={state.reload}>{t('retry')}</button>
-        </div>
-      ) : null}
-      <Confirm
-        open={!!pendingRoute}
-        danger
-        title={t('unsaved.title')}
-        body={t('unsaved.body')}
-        confirmLabel={t('unsaved.confirm')}
-        onCancel={() => setPendingRoute(undefined)}
-        onConfirm={() => { const next = pendingRoute; setPendingRoute(undefined); if (next) navigate(next.page, next.param, next.query) }}
-      />
-      <Confirm
-        open={!!pendingProject}
-        danger
-        title={t('unsaved.title')}
-        body={t('unsaved.body')}
-        confirmLabel={t('unsaved.confirm')}
-        onCancel={() => setPendingProject(undefined)}
-        onConfirm={() => { const next = pendingProject; setPendingProject(undefined); if (next) { setProject(next); window.location.reload() } }}
-      />
-      <Modal open={help} title={t('help.title')} onClose={() => setHelp(false)}>
-        <dl className="shortcuts">
-          <div className="shortcut"><dt><kbd>/</kbd><kbd>Ctrl/⌘ K</kbd></dt><dd>{t('help.search')}</dd></div>
-          <div className="shortcut"><dt><kbd>J</kbd><kbd>K</kbd></dt><dd>{t('help.move')}</dd></div>
-          <div className="shortcut"><dt><kbd>Enter</kbd></dt><dd>{t('help.open')}</dd></div>
-          <div className="shortcut"><dt><kbd>Esc</kbd></dt><dd>{t('help.close')}</dd></div>
-          <div className="shortcut"><dt><kbd>?</kbd></dt><dd>{t('help.help')}</dd></div>
-        </dl>
-      </Modal>
+        <Confirm
+          open={!!pendingRoute}
+          danger
+          title={t('unsaved.title')}
+          body={t('unsaved.body')}
+          confirmLabel={t('unsaved.confirm')}
+          onCancel={() => setPendingRoute(undefined)}
+          onConfirm={() => { const next = pendingRoute; setPendingRoute(undefined); if (next) navigate(next.page, next.param, next.query) }}
+        />
+        <Confirm
+          open={!!pendingProject}
+          danger
+          title={t('unsaved.title')}
+          body={t('unsaved.body')}
+          confirmLabel={t('unsaved.confirm')}
+          onCancel={() => setPendingProject(undefined)}
+          onConfirm={() => { const next = pendingProject; setPendingProject(undefined); if (next) { setProject(next); window.location.reload() } }}
+        />
+        <Modal open={help} title={t('help.title')} onClose={() => setHelp(false)}>
+          <dl className="shortcuts">
+            <div className="shortcut"><dt><kbd>/</kbd><kbd>Ctrl/⌘ K</kbd></dt><dd>{t('help.search')}</dd></div>
+            <div className="shortcut"><dt><kbd>J</kbd><kbd>K</kbd></dt><dd>{t('help.move')}</dd></div>
+            <div className="shortcut"><dt><kbd>Enter</kbd></dt><dd>{t('help.open')}</dd></div>
+            <div className="shortcut"><dt><kbd>Esc</kbd></dt><dd>{t('help.close')}</dd></div>
+            <div className="shortcut"><dt><kbd>?</kbd></dt><dd>{t('help.help')}</dd></div>
+          </dl>
+        </Modal>
       </div>
     </>
   )

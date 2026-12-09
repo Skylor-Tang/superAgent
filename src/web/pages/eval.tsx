@@ -2,15 +2,15 @@
 import { Fragment, useEffect, useState } from 'react'
 import { api, useQuery, useStoredChoice } from '../api.ts'
 import type { PageProps } from '../page.ts'
-import { Btn, Card, CardHead, Chip, Empty, Icon, LoadError, Segmented, clockTime, fullTime, useDomain } from '../ui.tsx'
+import { Btn, Card, CardHead, Empty, Icon, Intro, LoadError, Segmented, StatusBadge, clockTime, fullTime, useDomain } from '../ui.tsx'
 import type { DecisionRow } from '../types.ts'
 import { useLocale } from '../locale.tsx'
 
 const FILTERS = ['all', 'accept', 'ignore', 'stop', 'unavailable'] as const
 type Filter = (typeof FILTERS)[number]
 
-const kindTone = (kind: string): 'teal' | 'orange' | 'amber' | 'red' | 'line' =>
-  kind === 'accept' ? 'teal' : kind === 'stop' ? 'orange' : kind === 'unavailable' ? 'red' : 'line'
+const kindTone = (kind: string): 'teal' | 'signal' | 'amber' | 'red' | 'neutral' =>
+  kind === 'accept' ? 'teal' : kind === 'stop' ? 'signal' : kind === 'unavailable' ? 'red' : kind === 'ignore' ? 'neutral' : 'amber'
 
 export function EvalPage({ go, notify, param, query }: PageProps) {
   const { t } = useLocale()
@@ -74,6 +74,13 @@ export function EvalPage({ go, notify, param, query }: PageProps) {
 
   return (
     <>
+      <Intro
+        eyebrow={t('ev.intro.eyebrow')}
+        title={t('ev.intro.title')}
+        body={t('ev.intro.body')}
+        actions={<span className="chip">{t('ev.count', { count: decisions.data?.total ?? 0 })}</span>}
+      />
+
       <Card>
         <CardHead
           title={t('ev.title')}
@@ -98,72 +105,89 @@ export function EvalPage({ go, notify, param, query }: PageProps) {
             <table className="rows responsive">
               <thead>
                 <tr>
-                  <th style={{ width: 74 }}>{t('ev.col.time')}</th>
-                  <th style={{ width: 88 }}>{t('ev.col.result')}</th>
-                  <th style={{ width: 74 }}>{t('ev.col.strength')}</th>
-                  <th>{t('ev.col.reason')}</th>
-                  <th style={{ width: 150 }}>{t('ev.col.rules')}</th>
-                  <th style={{ width: 160 }}>{t('ev.col.thread')}</th>
-                  <th style={{ width: 130 }}>{t('ev.col.ticket')}</th>
-                  <th style={{ width: 60 }} />
+                  <th style={{ width: 132 }}>{t('ev.col.result')}</th>
+                  <th>{t('ev.col.why')}</th>
+                  <th style={{ width: 110 }}>{t('ev.col.rules')}</th>
+                  <th style={{ width: 168 }}>{t('ev.col.origin')}</th>
+                  <th style={{ width: 110 }}>{t('ev.col.ticket')}</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map(decision => (
-                  <Fragment key={decision.id}>
-                    <tr id={`decision-${decision.id}`}>
-                      <td data-label={t('ev.col.time')} className="faint num nowrap" title={fullTime(decision.at)}>{clockTime(decision.at)}</td>
-                      <td data-label={t('ev.col.result')}>
-                        <Chip tone={kindTone(decision.kind)}>{domain.decisionLabel[decision.kind]}</Chip>
-                        {decision.wouldAccept ? <div className="faint" style={{ fontSize: 10.5, marginTop: 3 }}>{t('ev.wouldAccept')}</div> : null}
-                      </td>
-                      <td data-label={t('ev.col.strength')} className="secondary">{domain.strengthLabel(decision.strength)}</td>
-                      <td data-label={t('ev.col.reason')}>
-                        <div className="truncate" style={{ maxWidth: 460 }}>{domain.reasonText(decision)}</div>
-                        <div className="faint mono" style={{ fontSize: 10.5 }} title={decision.reasonCodes.join(', ')}>
-                          {decision.reasonCodes.filter(code => code !== 'said').join(', ')}
-                          {decision.reasonCodes.filter(code => code !== 'said').length && decision.triggerIds.length > 1 ? ' · ' : ''}
-                          {decision.triggerIds.length > 1 ? t('ev.merged', { count: decision.triggerIds.length }) : ''}
-                        </div>
-                        {decision.wouldAccept?.title ? (
-                          <div className="faint" style={{ fontSize: 10.5 }}>{t('ev.proposal', { title: decision.wouldAccept.title })}</div>
-                        ) : null}
-                        {decision.audit ? (
-                          <button type="button" className="audit-toggle" aria-expanded={expanded.has(decision.id)}
-                            onClick={() => toggleAudit(decision.id)}>
-                            {expanded.has(decision.id) ? t('ev.audit.hide') : t('ev.audit.show')}
+                {rows.map(decision => {
+                  const open = expanded.has(decision.id)
+                  const canOpen = !!decision.audit
+                  return (
+                    <Fragment key={decision.id}>
+                      <tr id={`decision-${decision.id}`} className={`eval-row ${canOpen ? 'clickable' : ''}`} tabIndex={canOpen ? 0 : undefined}
+                        aria-expanded={canOpen ? open : undefined}
+                        onClick={() => { if (canOpen) toggleAudit(decision.id) }}
+                        onKeyDown={event => {
+                          if (!canOpen) return
+                          if (event.target !== event.currentTarget) return
+                          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleAudit(decision.id) }
+                        }}>
+                        <td data-label={t('ev.col.result')}>
+                          <div className="eval-result">
+                            <StatusBadge tone={kindTone(decision.kind)}>{domain.decisionLabel[decision.kind]}</StatusBadge>
+                            <span className="faint" style={{ fontSize: 10.5 }}>
+                              {domain.strengthLabel(decision.strength)}
+                              {decision.wouldAccept ? ` · ${t('ev.wouldAccept')}` : ''}
+                            </span>
+                          </div>
+                        </td>
+                        <td data-label={t('ev.col.why')}>
+                          <div className="eval-reason">{domain.reasonText(decision) || '—'}</div>
+                          <div className="row-sub" title={fullTime(decision.at)}>
+                            {clockTime(decision.at)}
+                            {decision.reasonCodes.filter(code => code !== 'said').length
+                              ? ` · ${decision.reasonCodes.filter(code => code !== 'said').join(', ')}`
+                              : ''}
+                            {decision.triggerIds.length > 1 ? t('ev.merged', { count: decision.triggerIds.length }) : ''}
+                          </div>
+                          {decision.wouldAccept?.title ? (
+                            <div className="faint" style={{ fontSize: 10.5, marginTop: 3 }}>{t('ev.proposal', { title: decision.wouldAccept.title })}</div>
+                          ) : null}
+                          {canOpen ? (
+                            <button type="button" className="text-link" style={{ marginTop: 6 }} aria-expanded={open}
+                              onClick={event => { event.stopPropagation(); toggleAudit(decision.id) }}>
+                              {open ? t('ev.audit.hide') : t('ev.audit.show')}
+                            </button>
+                          ) : null}
+                        </td>
+                        <td data-label={t('ev.col.rules')}>
+                          {decision.rules.length
+                            ? decision.rules.map(rule => <div className="eval-rule" key={rule}>{rule}</div>)
+                            : <span className="faint">—</span>}
+                        </td>
+                        <td data-label={t('ev.col.origin')}>
+                          <button type="button" className="link-muted" onClick={event => { event.stopPropagation(); go('trigger', decision.threadKey) }}>
+                            {decision.threadLabel}
                           </button>
-                        ) : null}
-                      </td>
-                      <td data-label={t('ev.col.rules')} className="secondary">{decision.rules.length ? decision.rules.join(t('list.separator')) : '—'}</td>
-                      <td data-label={t('ev.col.thread')}>
-                        <button className="chip line" style={{ border: 0, cursor: 'pointer' }} onClick={() => go('trigger', decision.threadKey)}>
-                          {decision.threadLabel}
-                        </button>
-                        <div className="faint mono" style={{ fontSize: 10.5 }}>{decision.threadKey}</div>
-                      </td>
-                      <td data-label={t('ev.col.ticket')}>
-                        {decision.ticketId ? (
-                          <button className="chip teal" style={{ border: 0, cursor: 'pointer' }} onClick={() => go('execution', decision.ticketId!)}>
-                            {decision.ticketId.slice(0, 8)}
-                          </button>
-                        ) : <span className="faint">—</span>}
-                      </td>
-                      <td>
-                        {decision.kind === 'unavailable' && !decision.dismissed ? (
-                          <Btn size="sm" variant="ghost" onClick={() => void dismiss(decision)} title={t('ev.dismissHint')}>
-                            <Icon name="check" size={12} />{t('ev.dismiss')}
-                          </Btn>
-                        ) : null}
-                      </td>
-                    </tr>
-                    {expanded.has(decision.id) ? (
-                      <tr className="audit-row">
-                        <td colSpan={8}><DecisionAuditView decision={decision} /></td>
+                          <div className="row-sub truncate" title={decision.threadKey}>{decision.threadKey}</div>
+                        </td>
+                        <td data-label={t('ev.col.ticket')}>
+                          {decision.ticketId ? (
+                            <button type="button" className="text-link mono" onClick={event => { event.stopPropagation(); go('execution', decision.ticketId!) }}>
+                              {decision.ticketId.slice(0, 8)}
+                            </button>
+                          ) : <span className="faint">—</span>}
+                          {decision.kind === 'unavailable' && !decision.dismissed ? (
+                            <div style={{ marginTop: 4 }} onClick={event => event.stopPropagation()}>
+                              <Btn size="sm" variant="ghost" onClick={() => void dismiss(decision)} title={t('ev.dismissHint')}>
+                                <Icon name="check" size={12} />{t('ev.dismiss')}
+                              </Btn>
+                            </div>
+                          ) : null}
+                        </td>
                       </tr>
-                    ) : null}
-                  </Fragment>
-                ))}
+                      {open ? (
+                        <tr className="audit-row">
+                          <td colSpan={5}><DecisionAuditView decision={decision} /></td>
+                        </tr>
+                      ) : null}
+                    </Fragment>
+                  )
+                })}
               </tbody>
             </table>
           )}
@@ -174,66 +198,65 @@ export function EvalPage({ go, notify, param, query }: PageProps) {
             <Btn size="sm" variant="ghost" onClick={() => setLimit(value => Math.min(1000, value + 100))}>{t('list.loadMore')}</Btn>
           </div>
         ) : null}
-        <div className="card-foot">
-          {t('ev.footnote')}
-        </div>
+        <div className="card-foot">{t('ev.footnote')}</div>
       </Card>
     </>
   )
 }
 
-/** The audit a judgement left behind: each rule's verdict, the direction, and the evidence it cited. */
+/** The audit a judgement left behind: the direction it read, each rule's verdict, and the evidence it cited. */
 function DecisionAuditView({ decision }: { decision: DecisionRow }) {
   const { t } = useLocale()
   const audit = decision.audit
   if (!audit || (!audit.ruleAssessments?.length && !audit.direction && !audit.intentEvidence)) {
-    return <div className="audit muted">{t('ev.audit.none')}</div>
+    return <div className="audit-grid"><p className="muted">{t('ev.audit.none')}</p></div>
   }
   const target = audit.direction?.target_basis === 'specified' ? t('ev.audit.target.specified')
     : audit.direction?.target_basis === 'existing-standard' ? t('ev.audit.target.existing')
       : t('ev.audit.target.undetermined')
   return (
-    <div className="audit">
-      <div className="section-title"><h3>{t('ev.audit.title')}</h3></div>
-      {audit.ruleAssessments?.length ? (
-        <div className="audit-block">
-          <div className="section-title"><h3>{t('ev.audit.rules')}</h3></div>
-          <div className="audit-rules">
-            {audit.ruleAssessments.map(rule => (
-              <div key={rule.rule_id} className="audit-rule">
-                <Chip tone={rule.matched ? 'teal' : 'line'}>{rule.matched ? t('ev.audit.matched') : t('ev.audit.unmatched')}</Chip>
-                <span className="mono">{rule.rule_id}</span>
-                <span className="muted">{rule.reason}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
-      {audit.direction ? (
-        <div className="audit-block">
-          <div className="section-title"><h3>{t('ev.audit.direction')}</h3></div>
-          <div className="defs">
+    <div className="audit-grid">
+      <div>
+        <h4>{t('ev.audit.direction')}</h4>
+        {audit.direction ? (
+          <dl className="defs">
             <dt>{t('ev.audit.implementation')}</dt><dd>{audit.direction.implementation_requested ? t('ev.audit.yes') : t('ev.audit.no')}</dd>
             <dt>{t('ev.audit.target')}</dt><dd>{target}</dd>
             <dt>{t('ev.audit.design')}</dt><dd>{audit.direction.requires_design_decision ? t('ev.audit.yes') : t('ev.audit.no')}</dd>
+          </dl>
+        ) : <p className="faint">{t('ev.audit.none')}</p>}
+      </div>
+      <div>
+        <h4>{t('ev.audit.rules')}</h4>
+        {audit.ruleAssessments?.length ? (
+          <>
+            {audit.ruleAssessments.map(rule => (
+              <div className="rule-hit" key={rule.rule_id}>
+                <span className={`mini-dot ${rule.matched ? 'teal' : ''}`} aria-hidden="true" />
+                <span className="mono">{rule.rule_id}</span>
+                <span className="muted" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{rule.reason}</span>
+              </div>
+            ))}
+            <p className="faint" style={{ fontSize: 10.5, marginTop: 8 }}>
+              {t('ev.audit.hitCount', {
+                hit: audit.ruleAssessments.filter(rule => rule.matched).length,
+                total: audit.ruleAssessments.length,
+              })}
+            </p>
+          </>
+        ) : <p className="faint">{t('ev.audit.noRules')}</p>}
+      </div>
+      <div>
+        <h4>{t('ev.audit.intent')}</h4>
+        {audit.intentEvidence
+          ? <p>{audit.intentEvidence}</p>
+          : audit.direction?.evidence ? <p>{audit.direction.evidence}</p> : <p className="faint">{t('ev.audit.none')}</p>}
+        {decision.triggerIds.length ? (
+          <div className="row wrap" style={{ gap: 5, marginTop: 10 }}>
+            {decision.triggerIds.map(id => <span key={id} className="tag-mini mono">{id.slice(0, 8)}</span>)}
           </div>
-          {audit.direction.evidence ? <div className="audit-evidence">{audit.direction.evidence}</div> : null}
-        </div>
-      ) : null}
-      {audit.intentEvidence ? (
-        <div className="audit-block">
-          <div className="section-title"><h3>{t('ev.audit.intent')}</h3></div>
-          <div className="audit-evidence">{audit.intentEvidence}</div>
-        </div>
-      ) : null}
-      {decision.triggerIds.length ? (
-        <div className="audit-block">
-          <div className="section-title"><h3>{t('ev.audit.triggers')}</h3></div>
-          <div className="row wrap">
-            {decision.triggerIds.map(id => <span key={id} className="chip line mono">{id.slice(0, 8)}</span>)}
-          </div>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </div>
   )
 }

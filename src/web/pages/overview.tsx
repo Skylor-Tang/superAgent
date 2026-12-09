@@ -1,7 +1,8 @@
 /** 总览：先回答「现在有没有事需要我」，再给健康与最近变化。 */
+import { useState } from 'react'
 import { api, useQuery } from '../api.ts'
 import type { PageId, PageProps } from '../page.ts'
-import { ago, Bars, Btn, Card, CardHead, Dot, Empty, Icon, Load, LoadError, Metric, StageCell, clockTime, useDomain, ago as timeAgo } from '../ui.tsx'
+import { ago, Bars, Btn, Card, CardHead, Dot, Empty, Icon, Intro, Load, LoadError, Metric, StageCell, StatusBadge, clockTime, useDomain } from '../ui.tsx'
 import { useLocale } from '../locale.tsx'
 
 const eventTarget = (data: unknown): { page: PageId; param: string } | undefined => {
@@ -22,31 +23,62 @@ const eventDetail = (data: unknown): string => {
   return [pick ? String(pick).slice(0, 10) : '', kind ? String(kind) : ''].filter(Boolean).join(' · ')
 }
 
-export function OverviewPage({ go, reload, state, projects, activeProject, switchProject }: PageProps) {
-  const { t } = useLocale()
+/** The date line above the greeting: weekday, day, and the minute the page was opened. */
+function nowLine(lang: string): string {
+  const now = new Date()
+  const locale = lang === 'zh' ? 'zh-CN' : 'en-GB'
+  const day = new Intl.DateTimeFormat(locale, { weekday: 'long' }).format(now)
+  const date = new Intl.DateTimeFormat(locale, { month: 'long', day: 'numeric' }).format(now)
+  const time = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hour12: false }).format(now)
+  return `${day} · ${date} · ${time}`
+}
+
+export function OverviewPage({ go, reload, state, projects, activeProject, switchProject, notify }: PageProps) {
+  const { t, lang } = useLocale()
   const domain = useDomain()
   const overview = useQuery(() => api.overview(), [], 3_000)
   const router = useQuery(() => api.router(), [], 5_000)
   const data = overview.data
+  const dateLine = nowLine(lang)
+  const [accepting, setAccepting] = useState<string>()
 
   const need = data?.needsPerson.length ?? 0
   const flow = data?.flow ?? { received: 0, filtered: 0, fannedOut: 0, decisions: 0, accepted: 0, ignored: 0, stopped: 0, unavailable: 0 }
+  const problems = data?.problems.length ?? 0
+  const open = data?.load.open ?? 0
+  const hour = new Date().getHours()
+  const greeting = t(hour < 12 ? 'ov.intro.morning' : hour < 18 ? 'ov.intro.afternoon' : 'ov.intro.evening')
+
+  const accept = async (thread: string): Promise<void> => {
+    setAccepting(thread)
+    try {
+      await api.closeThread(thread, 'merged')
+      notify(t('ex.accepted'))
+      overview.reload()
+      reload()
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('ex.failed'), true)
+    } finally {
+      setAccepting(undefined)
+    }
+  }
 
   return (
     <>
       {projects && projects.projects.length > 1 ? (
-        <Card className="portfolio">
+        <Card>
           <CardHead title={t('ov.portfolio')} hint={t('ov.portfolio.hint')} />
           <div className="card-body">
             <div className="portfolio-grid">
               {projects.projects.map(project => (
                 <button key={project.id} type="button"
                   className={`portfolio-card ${project.id === activeProject ? 'current' : ''}`}
+                  aria-current={project.id === activeProject}
                   onClick={() => switchProject?.(project.id)}
                   disabled={project.id === activeProject}>
                   <span className="row spread">
                     <span className="title truncate">{project.name}</span>
-                    {project.id === activeProject ? <span className="chip teal">{t('ov.portfolio.current')}</span> : null}
+                    {project.id === activeProject ? <span className="tag-mini teal">{t('ov.portfolio.current')}</span> : null}
                   </span>
                   <span className="sub mono truncate" title={project.root}>{project.root}</span>
                   <span className="portfolio-stats">
@@ -64,45 +96,33 @@ export function OverviewPage({ go, reload, state, projects, activeProject, switc
           </div>
         </Card>
       ) : null}
-      <div className="grid cols-4">
-        <Metric
-          k={t('ov.needsPerson')} tone={need ? 'attention' : undefined} active={need > 0}
-          v={need}
-          f={need
-            ? t('ov.needsPerson.footer', {
-              answer: data?.byAction.answer ?? 0, review: data?.byAction.review ?? 0, blocked: (data?.byAction.blocked ?? 0) + (data?.byAction.failed ?? 0),
-            })
-            : t('ov.needsPerson.empty')}
-          onClick={() => go('execution', 'person')}
-        />
-        <Metric
-          k={t('ov.running')} v={data ? data.load.active : '—'}
-          f={data
-            ? t('ov.running.footer', {
-              active: data.load.active, max: data.load.max, queued: data.load.queued, idle: data.load.idle,
-            })
-            : ''}
-          onClick={() => go('execution')}
-        />
-        <Metric
-          k={t('ov.flow')} v={flow.received}
-          f={t('ov.flow.footer', { filtered: flow.filtered, fanned: flow.fannedOut, decisions: flow.decisions })}
-          onClick={() => go('trigger')}
-        />
-        <Metric
-          k={t('ov.problems')} tone={(data?.problems.length ?? 0) ? 'problem' : undefined}
-          v={data?.problems.length ?? 0}
-          f={data?.problems.length ? t('ov.problems.footer') : t('ov.problems.ok')}
-          onClick={() => go('settings', 'health')}
-        />
-      </div>
+
+      <Intro
+        eyebrow={dateLine}
+        title={need
+          ? <>{greeting}<span className="stat-num">{need}</span>{t(need === 1 ? 'ov.intro.waiting.one' : 'ov.intro.waiting')}</>
+          : t('ov.intro.clear')}
+        body={need
+          ? Math.max(0, open - need) === 0
+            ? t(problems ? 'ov.intro.bodyOnlyProblems' : 'ov.intro.bodyOnly', { problems })
+            : t(problems ? 'ov.intro.body' : 'ov.intro.bodyOk', { rest: Math.max(0, open - need), problems })
+          : open === 0 ? t('ov.intro.bodyNothing') : t('ov.intro.bodyQuiet', { open })}
+        actions={
+          <>
+            {need
+              ? <Btn variant="primary" onClick={() => go('execution', 'person')}>{t('ov.action.process')}<span className="count">{need}</span></Btn>
+              : <Btn variant="primary" onClick={() => go('source')}>{t('ov.start.sources')}</Btn>}
+            <Btn variant="quiet" onClick={() => go('execution')}>{t('ov.action.all')} <span aria-hidden="true">→</span></Btn>
+          </>
+        }
+      />
 
       {data && data.flow.received === 0 && data.load.open === 0 ? (
         <Card className="quickstart">
-          <div className="card-body row wrap" style={{ justifyContent: 'space-between' }}>
-            <div className="stack tight">
-              <div className="section-title"><h3>{t('ov.start.title')}</h3></div>
-              <div className="muted" style={{ fontSize: 12.5, maxWidth: 760 }}>{t('ov.start.body')}</div>
+          <div className="card-body row wrap" style={{ justifyContent: 'space-between', gap: 16 }}>
+            <div className="stack tight" style={{ maxWidth: 760 }}>
+              <div className="section-label">{t('ov.start.title')}</div>
+              <div className="muted" style={{ fontSize: 12.5 }}>{t('ov.start.body')}</div>
             </div>
             <div className="row" style={{ gap: 8 }}>
               <Btn size="sm" variant="primary" onClick={() => go('source')}>{t('ov.start.sources')}</Btn>
@@ -112,164 +132,182 @@ export function OverviewPage({ go, reload, state, projects, activeProject, switc
         </Card>
       ) : null}
 
-      <div className="grid main-side">
-        <div className="stack">
-        <Card>
-          <CardHead
-            title={t('ov.needsYou')}
-            hint={need ? t('ov.needsYou.hint') : undefined}
-            right={<span className="faint" style={{ fontSize: 11 }}>{t('ov.needsYou.count', { count: need })}</span>}
-          />
-          <div className="card-body tight">
+      <div className="overview-grid">
+        <div className="primary-col">
+          <article className={`attn-card ${need ? '' : 'quiet'}`}>
+            <div className="attn-head">
+              <span className="pulse-dot" aria-hidden="true" />
+              <h3>{t('ov.needsYou')}</h3>
+              <span className="attn-count">{need}</span>
+              {need ? <span className="note">{t('ov.needsYou.note')}</span> : null}
+            </div>
             {!data ? <div className="loading">{t('ov.loading')}</div> : null}
             {data && !need ? (
-              <Empty title={t('ov.empty.needs')} hint={t('ov.empty.needs.hint')} />
-            ) : null}
-            {data ? (
-              <div className="list">
-                {data.needsPerson.map(ticket => (
-                  <button key={ticket.id} className="list-row needs-row" onClick={() => go('execution', ticket.id)}>
-                    <span style={{ paddingTop: 6 }}><StageCell ticket={ticket} /></span>
-                    <span className="grow">
-                      <span className="title">{ticket.title}</span>
-                      <span className="sub">
-                        {ticket.question
-                          ?? (ticket.report?.state === 'ready'
-                            ? t('ov.awaitingReview', { summary: ticket.report.summary.slice(0, 80) }) : null)
-                          ?? ticket.deliveryError
-                          ?? ticket.report?.summary
-                          ?? t('ov.waiting')}
-                      </span>
-                    </span>
-                    <span className="faint nowrap" style={{ fontSize: 11, paddingTop: 4 }}>{ago(ticket.updatedAt, t)}</span>
-                    <Icon name="chevron" size={14} className="faint" />
-                  </button>
-                ))}
+              <div className="attn-item">
+                <div className="attn-main">
+                  <h4>{t('ov.empty.needs')}</h4>
+                </div>
+                <div className="item-actions">
+                  <Btn size="sm" onClick={() => go('execution')}>{t('ov.action.all')}</Btn>
+                </div>
               </div>
             ) : null}
-          </div>
-        </Card>
+            {data?.needsPerson.map(ticket => {
+              const reviewThread = ticket.stage.action === 'review' ? ticket.openFollows?.[0] : undefined
+              return (
+                <article className="attn-item" key={ticket.id}>
+                  <div className="attn-main">
+                    <div className="item-top">
+                      <StageCell ticket={ticket} />
+                      <span className="item-id">{ticket.id.slice(0, 10)}</span>
+                      <span className="item-time">{ago(ticket.updatedAt, t)}</span>
+                    </div>
+                    <h4>{ticket.title}</h4>
+                    <p>
+                      {ticket.question
+                        ?? (ticket.report?.state === 'ready' ? t('ov.awaitingReview', { summary: ticket.report.summary.slice(0, 120) }) : null)
+                        ?? ticket.deliveryError
+                        ?? ticket.report?.summary
+                        ?? t('ov.waiting')}
+                    </p>
+                    <div className="item-meta">
+                      {ticket.thread ? <span>{ticket.thread}</span> : ticket.source ? <span>{ticket.source}</span> : null}
+                      <span>{domain.strengthLabel(ticket.strength)}</span>
+                      {ticket.rules.length ? <span>{t('ov.item.rules', { rules: ticket.rules.join(t('list.separator')) })}</span> : null}
+                    </div>
+                  </div>
+                  <div className="item-actions">
+                    {reviewThread ? (
+                      <Btn size="sm" variant="primary" disabled={accepting === reviewThread} onClick={() => void accept(reviewThread)}>
+                        {t('ex.accept')}
+                      </Btn>
+                    ) : null}
+                    {ticket.stage.action === 'answer' ? (
+                      <Btn size="sm" variant="primary" onClick={() => go('execution', ticket.id)}>{t('ov.action.answer')}</Btn>
+                    ) : null}
+                    <Btn size="sm" onClick={() => go('execution', ticket.id)}>{t('ov.action.case')}</Btn>
+                  </div>
+                </article>
+              )
+            })}
+          </article>
 
-        <Card>
-          <CardHead title={t('ov.recentTickets')} right={<Btn size="sm" variant="ghost" onClick={() => go('execution')}>{t('ov.allTickets')}<Icon name="chevron" size={13} /></Btn>} />
-          <div className="card-body tight scroll-x">
-            {!data?.recentTickets.length ? <Empty title={t('ov.empty.tickets')} hint={t('ov.empty.tickets.hint')} /> : (
-              <table className="rows responsive">
-                <thead>
-                  <tr><th>{t('ov.column.ticket')}</th><th>{t('ov.column.stage')}</th><th>{t('ov.column.mandate')}</th><th className="right">{t('ov.column.updated')}</th></tr>
-                </thead>
-                <tbody>
-                  {data.recentTickets.map(ticket => (
-                    <tr key={ticket.id} className="clickable" tabIndex={0} onClick={() => go('execution', ticket.id)}
-                      onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); go('execution', ticket.id) } }}>
-                      <td>
-                        <div className="primary truncate" style={{ maxWidth: 300 }}>{ticket.title}</div>
-                        <div className="secondary mono">{ticket.id.slice(0, 10)} · {ticket.rules.join(t('list.separator')) || '—'}</div>
-                      </td>
-                      <td data-label={t('ov.column.stage')}><StageCell ticket={ticket} /></td>
-                      <td data-label={t('ov.column.mandate')}><span className="chip line">{domain.strengthLabel(ticket.strength)}</span></td>
-                      <td data-label={t('ov.column.updated')} className="right faint nowrap">{timeAgo(ticket.updatedAt, t)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </Card>
-        </div>
-
-        <div className="stack">
           <Card>
-            <CardHead title={t('ov.last24')} hint={t('ov.last24.hint')} />
-            <div className="card-body">
-              <Bars rows={[
-                { label: t('ov.bar.triggers'), value: flow.received },
-                { label: t('ov.bar.filtered'), value: flow.filtered, tone: 'grey' },
-                { label: t('ov.bar.fanned'), value: flow.fannedOut, tone: 'grey' },
-                { label: t('ov.bar.judged'), value: flow.decisions },
-                { label: t('ov.bar.accepted'), value: flow.accepted, tone: 'orange' },
-                { label: t('ov.bar.ignored'), value: flow.ignored, tone: 'grey' },
-                { label: t('ov.bar.unavailable'), value: flow.unavailable, tone: 'red' },
-              ]} />
+            <CardHead title={t('ov.recentTickets')} hint={t('ov.recentTickets.hint')} right={
+              <button type="button" className="text-link" onClick={() => go('execution')}>{t('ov.allTickets')} →</button>
+            } />
+            <div className="card-body tight scroll-x">
+              {!data?.recentTickets.length ? <Empty title={t('ov.empty.tickets')} hint={t('ov.empty.tickets.hint')} /> : (
+                <table className="rows responsive">
+                  <thead>
+                    <tr><th>{t('ov.column.ticket')}</th><th>{t('ov.column.stage')}</th><th>{t('ov.column.mandate')}</th><th className="right">{t('ov.column.updated')}</th></tr>
+                  </thead>
+                  <tbody>
+                    {data.recentTickets.map(ticket => (
+                      <tr key={ticket.id} className="clickable" tabIndex={0} onClick={() => go('execution', ticket.id)}
+                        onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); go('execution', ticket.id) } }}>
+                        <td>
+                          <div className="row-title truncate" style={{ maxWidth: 360 }}>{ticket.title}</div>
+                          <div className="row-sub">{ticket.id.slice(0, 10)} · {ticket.rules.join(t('list.separator')) || '—'}</div>
+                        </td>
+                        <td data-label={t('ov.column.stage')}><StageCell ticket={ticket} /></td>
+                        <td data-label={t('ov.column.mandate')}><span className="muted">{domain.strengthLabel(ticket.strength)}</span></td>
+                        <td data-label={t('ov.column.updated')} className="right faint nowrap">{ago(ticket.updatedAt, t)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </div>
           </Card>
+        </div>
 
-          <Card>
-            <CardHead title={t('st.group.router')} hint={t('st.group.router.hint')}
-              right={<Btn size="sm" variant="ghost" onClick={() => go('settings', 'router')}>{t('rt.routes')}<Icon name="chevron" size={12} /></Btn>} />
-            <div className="card-body">
-              <div className="router-stats" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
-                {([
-                  ['received', t('rt.received')], ['stored', t('rt.stored')], ['errors', t('rt.errors')],
-                ] as const).map(([key, text]) => (
-                  <div className={`router-stat ${key === 'errors' && (router.data?.counters.errors ?? 0) ? 'problem' : ''}`} key={key}>
-                    <span className="k">{text}</span><b className="v num">{router.data?.counters[key] ?? 0}</b>
+        <aside className="pulse-col">
+          <div className="pulse-card">
+            <h3>{t('ov.load.title')}</h3>
+            <div className="load-figure">
+              <b>{data?.load.active ?? 0}</b>
+              <span>{t('ov.load.of', { max: data?.load.max ?? 0 })}</span>
+            </div>
+            <Load active={data?.load.active ?? 0} max={data?.load.max ?? 1} />
+            <p className="faint" style={{ fontSize: 11, margin: '12px 0 0' }}>
+              {t('ov.load.foot', { queued: data?.load.queued ?? 0, idle: data?.load.idle ?? 0 })}
+            </p>
+          </div>
+
+          <div className="pulse-card">
+            <h3>{t('ov.last24')}</h3>
+            <Bars rows={[
+              { label: t('ov.bar.triggers'), value: flow.received },
+              { label: t('ov.bar.filtered'), value: flow.filtered, tone: 'grey' },
+              { label: t('ov.bar.fanned'), value: flow.fannedOut, tone: 'grey' },
+              { label: t('ov.bar.judged'), value: flow.decisions },
+              { label: t('ov.bar.accepted'), value: flow.accepted, tone: 'signal' },
+              { label: t('ov.bar.ignored'), value: flow.ignored, tone: 'grey' },
+              { label: t('ov.bar.unavailable'), value: flow.unavailable, tone: 'red' },
+            ]} />
+            <p className="faint" style={{ fontSize: 10.5, margin: '12px 0 0' }}>{t('ov.last24.hint')}</p>
+          </div>
+
+          <div className="pulse-card">
+            <h3>{t('ov.recentActions')}</h3>
+            {!state?.events.length ? <Empty title={t('ov.empty.events')} hint={t('ov.empty.events.hint')} /> : (
+              <div className="activity">
+                {state.events.slice(0, 7).map((event, index) => {
+                  const target = eventTarget(event.data)
+                  const tone = event.type === 'decision.recorded' || event.type === 'assignment.started' || event.type === 'ticket.created'
+                    ? 'teal' : event.type === 'ticket.ended' ? 'signal' : ''
+                  const body = (
+                    <>
+                      <span className={`act-dot ${tone}`} aria-hidden="true" />
+                      <div className="act-body">
+                        <b>{domain.eventLabel[event.type] ?? event.type}</b>
+                        <span>{eventDetail(event.data)}</span>
+                      </div>
+                      <span className="act-time">{clockTime(event.at)}</span>
+                    </>
+                  )
+                  return target ? (
+                    <button key={`${event.at}-${index}`} type="button" className="act-row"
+                      onClick={() => go(target.page, target.param)} style={{ border: 0, background: 'transparent', textAlign: 'left', width: '100%' }}>
+                      {body}
+                    </button>
+                  ) : <div key={`${event.at}-${index}`} className="act-row">{body}</div>
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="pulse-card">
+            <h3>{t('rt.traffic')}</h3>
+            <div className="router-stats">
+              {([
+                ['received', t('rt.received')], ['stored', t('rt.stored')], ['errors', t('rt.errors')],
+              ] as const).map(([key, text]) => (
+                <div className={`router-stat ${key === 'errors' && (router.data?.counters.errors ?? 0) ? 'problem' : ''}`} key={key}>
+                  <span className="k">{text}</span><b className="v">{router.data?.counters[key] ?? 0}</b>
+                </div>
+              ))}
+            </div>
+            <p className="faint" style={{ fontSize: 10.5, margin: '12px 0 0' }}>
+              {t('rt.last')}: {router.data?.counters.lastAt ? ago(router.data.counters.lastAt, t) : '—'}
+            </p>
+          </div>
+
+          {data?.failing.length ? (
+            <div className="pulse-card">
+              <h3>{t('ov.retrying')}</h3>
+              <div className="stack tight">
+                {data.failing.map(receipt => (
+                  <div key={receipt.id} className="row spread" style={{ fontSize: 11.5, gap: 8 }}>
+                    <span className="truncate muted">{receipt.thread} · {receipt.text.slice(0, 30)}</span>
+                    <StatusBadge tone="red">{t('ov.failed', { count: receipt.failures })}</StatusBadge>
                   </div>
                 ))}
               </div>
-              <div className="faint" style={{ fontSize: 11, marginTop: 8 }}>
-                {t('rt.last')}: {router.data?.counters.lastAt ? timeAgo(router.data.counters.lastAt, t) : '—'}
-              </div>
             </div>
-          </Card>
-
-          <Card>
-            <CardHead title={t('ov.recentActions')} hint={t('ov.recentActions.hint')} right={
-              <span className="faint num" style={{ fontSize: 11 }}>
-                {Math.min(7, state?.events.length ?? 0)} / {state?.events.length ?? 0}
-              </span>
-            } />
-            <div className="card-body tight">
-              {!state?.events.length ? <Empty title={t('ov.empty.events')} hint={t('ov.empty.events.hint')} /> : (
-                <div className="list">
-                  {state.events.slice(0, 7).map((event, index) => {
-                    const target = eventTarget(event.data)
-                    return (
-                      <div key={`${event.at}-${index}`} className={`list-row ${target ? '' : 'static'}`} style={{ padding: '7px 14px' }}
-                        {...target ? {
-                          role: 'button', tabIndex: 0,
-                          onClick: () => go(target.page, target.param),
-                          onKeyDown: (eventKey: React.KeyboardEvent) => {
-                            if (eventKey.key === 'Enter' || eventKey.key === ' ') { eventKey.preventDefault(); go(target.page, target.param) }
-                          },
-                        } : {}}>
-                        <span className="faint mono nowrap" style={{ fontSize: 10.5, paddingTop: 2 }}>{clockTime(event.at)}</span>
-                        <span className="grow">
-                          <span className="title" style={{ fontSize: 12 }}>{domain.eventLabel[event.type] ?? event.type}</span>
-                          <span className="sub mono" style={{ fontSize: 10.5, WebkitLineClamp: 1 }}>{eventDetail(event.data)}</span>
-                        </span>
-                        {target ? <Icon name="chevron" size={13} className="faint" /> : null}
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-            <div className="card-foot">
-              <div className="row spread">
-                <span className="row" style={{ gap: 8 }}>
-                  <Load active={data?.load.active ?? 0} max={data?.load.max ?? 1} />
-                  <span className="faint" style={{ fontSize: 11 }}>{t('ov.workerSlots')}</span>
-                </span>
-                <span className="faint" style={{ fontSize: 11 }}>
-                  {t('ov.openIdle', { open: data?.load.open ?? 0, idle: data?.load.idle ?? 0 })}
-                </span>
-              </div>
-              {data?.failing.length ? (
-                <div className="stack tight" style={{ marginTop: 8 }}>
-                  <div className="section-title"><h3>{t('ov.retrying')}</h3></div>
-                  {data.failing.map(receipt => (
-                    <div key={receipt.id} className="row spread" style={{ fontSize: 11.5 }}>
-                      <span className="truncate muted">{receipt.thread} · {receipt.text.slice(0, 30)}</span>
-                      <span className="chip red">{t('ov.failed', { count: receipt.failures })}</span>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          </Card>
-
-        </div>
+          ) : null}
+        </aside>
       </div>
 
       {data?.problems.length ? (
@@ -277,18 +315,16 @@ export function OverviewPage({ go, reload, state, projects, activeProject, switc
           <CardHead title={t('ov.problems')} hint={t('ov.problems.hint')}
             right={<Btn size="sm" variant="ghost" onClick={() => go('settings', 'health')}>{t('st.group.health')}<Icon name="chevron" size={12} /></Btn>} />
           <div className="card-body tight">
-            <div className="list">
-              {data.problems.map(problem => (
-                <div key={problem.id} className="list-row static">
-                  <span style={{ paddingTop: 5 }}><Dot tone="error" /></span>
-                  <span className="grow">
-                    <span className="title mono">{problem.id}</span>
-                    <span className="sub">{problem.message}</span>
-                  </span>
-                  <span className="faint nowrap" style={{ fontSize: 11 }}>{problem.owner}</span>
-                </div>
-              ))}
-            </div>
+            {data.problems.map(problem => (
+              <div key={problem.id} className="row" style={{ padding: '11px 18px', borderBottom: '1px solid var(--line-soft)', gap: 10 }}>
+                <Dot tone="error" />
+                <span className="grow" style={{ flex: 1, minWidth: 0 }}>
+                  <span className="mono" style={{ display: 'block', fontSize: 12 }}>{problem.id}</span>
+                  <span className="muted" style={{ fontSize: 11.5 }}>{problem.message}</span>
+                </span>
+                <span className="faint nowrap" style={{ fontSize: 11 }}>{problem.owner}</span>
+              </div>
+            ))}
           </div>
         </Card>
       ) : null}
