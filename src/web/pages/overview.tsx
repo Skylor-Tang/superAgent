@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { api, useQuery } from '../api.ts'
 import type { PageId, PageProps } from '../page.ts'
-import { ago, Bars, Btn, Card, CardHead, Dot, Empty, Icon, Intro, Load, LoadError, Metric, StageCell, StatusBadge, clockTime, useDomain } from '../ui.tsx'
+import { ago, Bars, Btn, Card, CardHead, Confirm, Dot, Empty, Icon, Intro, Load, LoadError, Metric, StageCell, StatusBadge, clockTime, useDomain } from '../ui.tsx'
 import { useLocale } from '../locale.tsx'
 
 const eventTarget = (data: unknown): { page: PageId; param: string } | undefined => {
@@ -41,6 +41,8 @@ export function OverviewPage({ go, reload, state, projects, activeProject, switc
   const data = overview.data
   const dateLine = nowLine(lang)
   const [accepting, setAccepting] = useState<string>()
+  // The confirmation names the thread it was opened for, so a poll that reloads the list cannot make it accept another.
+  const [reviewThread, setReviewThread] = useState<string>()
 
   const need = data?.needsPerson.length ?? 0
   const flow = data?.flow ?? { received: 0, filtered: 0, fannedOut: 0, decisions: 0, accepted: 0, ignored: 0, stopped: 0, unavailable: 0 }
@@ -51,6 +53,7 @@ export function OverviewPage({ go, reload, state, projects, activeProject, switc
 
   const accept = async (thread: string): Promise<void> => {
     setAccepting(thread)
+    setReviewThread(undefined)
     try {
       await api.closeThread(thread, 'merged')
       notify(t('ex.accepted'))
@@ -178,7 +181,7 @@ export function OverviewPage({ go, reload, state, projects, activeProject, switc
                   </div>
                   <div className="item-actions">
                     {reviewThread ? (
-                      <Btn size="sm" variant="primary" disabled={accepting === reviewThread} onClick={() => void accept(reviewThread)}>
+                      <Btn size="sm" variant="primary" disabled={accepting === reviewThread} onClick={() => setReviewThread(reviewThread)}>
                         {t('ex.accept')}
                       </Btn>
                     ) : null}
@@ -334,6 +337,14 @@ export function OverviewPage({ go, reload, state, projects, activeProject, switc
         <Btn size="sm" variant="ghost" onClick={() => { overview.reload(); reload() }}>{t('ov.refresh')}</Btn>
       </div>
       {overview.error ? <LoadError message={overview.error} onRetry={overview.reload} /> : null}
+      <Confirm
+        open={!!reviewThread}
+        title={t('ex.accept.title')}
+        body={t('ex.accept.body')}
+        confirmLabel={t('ex.accept.confirm')}
+        onCancel={() => setReviewThread(undefined)}
+        onConfirm={() => { const thread = reviewThread; if (thread) void accept(thread) }}
+      />
     </>
   )
 }
